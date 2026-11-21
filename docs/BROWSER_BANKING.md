@@ -384,3 +384,11 @@ HDFC documents QR login via the HDFC Bank App, swipe approval and mPIN here: htt
 
 For a permitted, reviewed statement workflow, QR authentication uses the same authenticated/account-identity checks and statement pipeline as password login. If the bank profile is unverified (currently HDFC), the button opens a login-only session and never marks it as a successful sync. An existing active password session must be closed before switching to QR. Login-only sessions use the account's configured verification wait; scanning a QR alone is not proof of successful authentication.
 
+
+## Completion before browser close
+
+The collector now finalizes downloaded files and screen evidence inside the browser lifetime. A bank-page balance observation always captures a full-page screenshot and checks its saved hash before reporting it available. Statement screenshots are linked to the saved statement before browser disposal. Sensitive authentication fields are masked; date filters remain readable. Account details and job details link directly to the saved image, which can be viewed at readable width or downloaded.
+
+After capture is committed, the source worker releases its account work lock while retaining the desktop browser lock. Normal parsing and email workers can then run for the same account. The bank browser continues pumping Playwright events and publishing heartbeats while waiting for validated statements and SMTP acceptance when account email is enabled. Disabled email is reported as disabled, never sent. Pending/failed parsing or delivery does not become a completed result. The account's configured review wait bounds this phase; an unresolved phase ends with a review-required result. Navigation/capture errors retain the visible bank page for the configured review interval unless the user closes or cancels it. Bank-controlled expiry and user-closed windows remain possible.
+
+The account SMTP form is visible without expanding a hidden section. **Send latest verified balance** queues a real report using that account's target, saved sender and recipients, with the original balance capture time. Duplicate pending requests coalesce. This explicit manual request can run while scheduled work is paused. No dummy message or invented balance is used. Actual delivery status remains separate from saved SMTP configuration.

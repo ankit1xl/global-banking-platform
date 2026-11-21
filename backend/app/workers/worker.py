@@ -63,7 +63,14 @@ def execute_job(job_id: uuid.UUID) -> str:
         queue.log(db, job, "info", f"Attempt {job.attempts} started")
         db.commit()
         try:
-            result = handler(JobContext(db, job))
+            def release_account_lock():
+                nonlocal lock_conn
+                if lock_conn is not None:
+                    lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _lock_key(job.account_id)})
+                    lock_conn.commit()
+                    lock_conn.close()
+                    lock_conn = None
+            result = handler(JobContext(db, job, release_account_lock))
             db.refresh(job, attribute_names=["status"])
             if job.status != "running":
                 raise JobCancelled("Execution stopped because this job is no longer running")

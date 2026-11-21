@@ -91,8 +91,8 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
 }
 
 /** Authenticated file download that respects auth headers (no tokens in URLs). */
-export async function download(path: string, query?: Query, fallbackName = 'download'): Promise<void> {
-  const res = await request<Response>(path, { query, raw: true });
+export async function download(path: string, query?: Query, fallbackName = 'download', body?: unknown): Promise<void> {
+  const res = await request<Response>(path, { query, raw: true, ...(body !== undefined ? { method: 'POST', body } : {}) });
   const blob = await res.blob();
   const disp = res.headers.get('content-disposition') ?? '';
   const m = disp.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);

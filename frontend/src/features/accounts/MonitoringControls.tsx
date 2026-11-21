@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, CardHeader, Field, Input, Select } from '@/components/ui/primitives';
@@ -25,7 +26,6 @@ export function MonitoringControls({ account, editable }: { account: Account; ed
   const [wait, setWait] = useState('600');
   const [enabled, setEnabled] = useState(false);
   const [recipients, setRecipients] = useState('');
-  const [capture, setCapture] = useState(true);
   const [loginMethod, setLoginMethod] = useState<'password' | 'qr'>('password');
   useEffect(() => { setTarget(account.low_balance_threshold ?? ''); }, [account.low_balance_threshold]);
   useEffect(() => {
@@ -33,15 +33,15 @@ export function MonitoringControls({ account, editable }: { account: Account; ed
     setWait(String(q.data.verification_wait_seconds));
     setEnabled(q.data.email_enabled);
     setRecipients(q.data.recipients.join(', '));
-    setCapture(q.data.capture_statement_screenshot);
     setLoginMethod(q.data.bank_login_method ?? 'password');
   }, [q.data?.verification_wait_seconds, q.data?.email_enabled, q.data?.recipients,
     q.data?.capture_statement_screenshot, q.data?.bank_login_method]);
+  const send=useAction(()=>request<{created:boolean;job_id:string}>(`/accounts/${account.id}/send-balance-report`,{method:'POST'}),{success:r=>r.created?'Real balance email queued. Delivery status updates below.':'A balance report is already queued or was requested recently; check its delivery status below.',invalidate:[['monitoring',account.id],['mail-activity'],['jobs']]});
   const save = useAction(async () => {
     await request(path, { method: 'PUT', body: {
       verification_wait_seconds: Number(wait), email_enabled: enabled,
       recipients: recipients.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean),
-      capture_statement_screenshot: capture,
+      capture_statement_screenshot: true,
       low_balance_threshold: target.trim() || null,
       bank_login_method: loginMethod,
     } });
@@ -79,11 +79,15 @@ export function MonitoringControls({ account, editable }: { account: Account; ed
         </Select>
       </Field>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} disabled={!editable} onChange={(e) => setEnabled(e.target.checked)} />Email each new verified balance: warning below target, balance report when target is met</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={capture} disabled={!editable} onChange={(e) => setCapture(e.target.checked)} />Save the bank statement screen after account verification</label>
+<p className="text-sm text-muted">Bank checks always save and verify the account screenshot. The browser stays open while statement processing and enabled email delivery finish.</p>
       {!q.data.email_configured && <Notice tone="warning">Set up the sender email for this account below to deliver emails. In-app alerts still work.</Notice>}
-      <p className="text-sm text-muted">Statement closing balances show the statement date. They are not live bank balances. Uncertain extraction goes to review before email alerts. Bank screenshots require a supported statement workflow; login and OTP screens are never captured.</p>
+      <p className="text-sm text-muted">Statement closing balances show the statement date. They are not live bank balances. Uncertain extraction goes to review before email alerts. Statement downloads always attempt to save the verified bank screen. Bank balance screenshots are required. Login and OTP screens are never captured.</p>
       {editable && <Button type="submit" loading={save.isPending}>Save monitoring settings</Button>}
     </form>}
+    <div className="mt-4 flex flex-wrap items-center gap-3">
+      {editable&&<Button variant="outline" disabled={!q.data?.email_configured||!q.data?.email_enabled} loading={send.isPending} onClick={()=>send.mutate(undefined)}>Send latest verified balance</Button>}
+      <Link className="link text-sm" to="/audit-logs#mail-activity">SMTP setup status &amp; delivery history</Link>
+    </div>
     {editable && <AccountMailSettings key={account.id} accountId={account.id} />}
   </Card>;
 }

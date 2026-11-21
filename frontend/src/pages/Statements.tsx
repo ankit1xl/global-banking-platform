@@ -3,6 +3,7 @@ import { FileText, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Card, DemoBadge, Select, StatusBadge } from '@/components/ui/primitives';
+import { TableExport, useTableSelection } from '@/components/ui/TableExport';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { PageHeader } from '@/components/ui/layout';
 import { EmptyState } from '@/components/ui/States';
@@ -21,6 +22,7 @@ const SOURCE: Record<string, string> = { provider_download: 'Downloaded', upload
 export default function Statements() {
   const [params, setParams] = useSearchParams();
   const [page, setPage] = useState(1);
+  const [archived,setArchived]=useState(false);
   const [upload, setUpload] = useState(false);
   const navigate = useNavigate();
   const can = useAuth((s) => s.can);
@@ -31,8 +33,10 @@ export default function Statements() {
     method: 'POST', query: account_id ? { account_id } : {},
   }), { invalidate: [['statements'], ['jobs']], onSuccess: (r) => setExtractionMessage(r.message) });
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => accountsApi.list() });
-  const list = useQuery({ queryKey: ['statements', account_id, status, page], refetchInterval: 15000,
-    queryFn: () => statementsApi.list({ account_id, status, page, page_size: 25 }) });
+  const list = useQuery({ queryKey: ['statements', account_id, status, page,archived], refetchInterval: 15000,
+    queryFn: () => statementsApi.list({ account_id, status, page, page_size: 25,archived }) });
+  const exportFilters={account_id,status,archived};
+  const selection=useTableSelection(JSON.stringify(exportFilters),list.data?.items);
   const setFilter = (k: string, v: string) => { if (v) params.set(k, v); else params.delete(k); setParams(params); setPage(1); };
 
   const cols: Column<Statement>[] = [
@@ -76,8 +80,9 @@ export default function Statements() {
               <option key={s} value={s}>{s.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())}</option>)}
           </Select>
         </div>
-        <DataTable columns={cols} rows={list.data?.items} rowKey={(s) => s.id} loading={list.isLoading} error={list.error}
-          onRowClick={(s) => navigate(`/statements/${s.id}`)}
+        <TableExport archived={archived} onArchiveViewChange={v=>{setArchived(v);setPage(1);}} onChanged={()=>setPage(1)} resource="statements" filters={exportFilters} total={list.data?.total ?? 0} selection={selection} />
+        <DataTable selectable selected={selection.tableSelected} onSelect={selection.onSelect} columns={cols} rows={list.data?.items} rowKey={(s) => s.id} loading={list.isLoading} error={list.error}
+          onRowClick={archived?undefined:(s) => navigate(`/statements/${s.id}`)}
           empty={<EmptyState icon={<FileText className="h-6 w-6" />} title="No statements yet"
             body="Statements appear here when automation downloads them or when you upload an official export." />} />
         {list.data && <Pagination page={page} pages={list.data.pages} total={list.data.total} pageSize={25} onPage={setPage} />}

@@ -14,11 +14,11 @@ import { dateTime, money, num, relative } from '@/utils/format';
 export default function Dashboard() {
   const navigate = useNavigate();
   const can = useAuth((s) => s.can);
-  const summary = useQuery({ queryKey: ['analytics', 'summary'], queryFn: analyticsApi.summary, refetchInterval: 60_000 });
+  const summary = useQuery({ queryKey: ['analytics', 'summary'], queryFn: () => analyticsApi.summary(), refetchInterval: 60_000 });
   const hist = useQuery({ queryKey: ['analytics', 'hist', 90], queryFn: () => analyticsApi.balanceHistory(90) });
   const flow = useQuery({ queryKey: ['analytics', 'flow', 30], queryFn: () => analyticsApi.cashFlow(30) });
   const monthly = useQuery({ queryKey: ['analytics', 'monthly'], queryFn: () => analyticsApi.monthly(12) });
-  const dist = useQuery({ queryKey: ['analytics', 'dist'], queryFn: analyticsApi.distributions });
+  const dist = useQuery({ queryKey: ['analytics', 'dist'], queryFn: () => analyticsApi.distributions() });
   const perf = useQuery({ queryKey: ['analytics', 'perf'], queryFn: () => analyticsApi.reconPerformance(12) });
   const runNow = useAction(() => automationApi.runNow(), { success: (r) => `Collection started for ${r.jobs_created} account(s)`,
     invalidate: [['automation'], ['jobs']] });

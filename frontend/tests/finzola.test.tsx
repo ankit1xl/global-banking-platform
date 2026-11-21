@@ -60,4 +60,31 @@ describe('Finzola workspace', () => {
     expect(screen.getByLabelText('Finzola gateway key')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save gateway settings' })).toBeNull();
   });
+  it('opens fetched data directly and shows the actual import error beside empty records',async()=>{
+    signIn();
+    mockFetch({[root+'/custom-api/pipeline']:pipeline,[root+'/custom-api/data']:{items:[],total:0,state:{error:'Finzola returned HTTP 401'}},
+      [root+'/custom-api']:{...config,configured:true,state:{expenses:{error:'Finzola returned HTTP 401'}}},[root+'/outbound']:outbound});
+    renderWithProviders(<Finzola />,{route:root+'?tab=data'});
+    expect(await screen.findByRole('heading',{name:'Fetched data'})).toBeInTheDocument();
+    expect(await screen.findByText(/No records were imported for this domain/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Record domain')).toBeVisible();
+    expect(screen.queryByLabelText('Finzola gateway key')).toBeNull();
+  });
+
+  it('presents imported records as readable details and searches loaded records', async()=>{
+    signIn();
+    mockFetch({[root+'/custom-api/pipeline']:pipeline,[root+'/custom-api/data']:{items:[{id:'expense-1',purpose:'Office supplies',status:'approved',amount:1250,currency:'INR',expense_date:'2026-11-20',invoice_number:'INV-21'},{id:'expense-2',purpose:'Travel reimbursement',amount:42}],total:2,state:null},
+      [root+'/custom-api']:{...config,configured:true},[root+'/outbound']:outbound});
+    renderWithProviders(<Finzola />,{route:root+'?tab=data'});
+    expect(await screen.findByRole('heading',{name:'Office supplies'})).toBeVisible();
+    expect(screen.getByText('Approved')).toBeVisible();
+    await waitFor(()=>expect(screen.getByText('Currency not provided')).toBeVisible());
+    await userEvent.click(screen.getAllByText('View complete record')[0]);
+    expect(screen.getByText('INV-21')).toBeVisible();
+    expect(screen.getAllByText('20 Nov 2026').length).toBeGreaterThan(0);
+    await userEvent.type(screen.getByLabelText('Search loaded records'),'Office');
+    expect(screen.queryByRole('heading',{name:'Travel reimbursement'})).toBeNull();
+    expect(screen.getByRole('heading',{name:'Office supplies'})).toBeVisible();
+  });
+
 });

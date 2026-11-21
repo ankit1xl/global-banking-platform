@@ -25,10 +25,11 @@ export function AccountMailSettings({ accountId }: { accountId: string }) {
   const save = useAction(async () => {
     await request(path, { method: 'PUT', body: { ...form, ...(password ? { password } : {}) } });
     setPassword('');
-  }, { success: 'Account sender settings saved', invalidate: [['account-mail', accountId], ['monitoring', accountId]] });
+  }, { success: 'Account sender settings saved', invalidate: [['account-mail', accountId], ['monitoring', accountId], ['mail-activity']] });
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(undefined); };
-  return <details className="mt-4 border-t pt-4">
-    <summary className="cursor-pointer font-medium">Sender email / SMTP for this account</summary>
+  useEffect(()=>{if(q.data && window.location.hash==='#smtp') document.getElementById('smtp')?.scrollIntoView({block:'start'});},[q.data]);
+  return <section id="smtp" className="mt-4 border-t pt-4">
+    <h3 className="font-semibold">Sender email / SMTP for this account</h3>
     <p className="my-3 text-sm text-muted">Each bank account can use its own sender. Alerts go to the recipients saved above. Use your mail provider’s SMTP details and app password.</p>
     {q.isError && <Notice tone="warning">Sender settings could not load. <Button type="button" onClick={() => q.refetch()}>Retry</Button></Notice>}
     {q.data && <form onSubmit={submit} className="space-y-3">
@@ -43,5 +44,5 @@ export function AccountMailSettings({ accountId }: { accountId: string }) {
       </div>
       <Button type="submit" loading={save.isPending}>Save account sender</Button>
     </form>}
-  </details>;
+  </section>;
 }

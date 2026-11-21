@@ -103,10 +103,11 @@ def create_app(*, with_lifespan: bool = True) -> FastAPI:
             log.warning("slow request", extra={"ctx": {"path": path, "ms": int((time.perf_counter() - start) * 1000)}})
         return response
 
+    from app.api.routes import exports, mail_activity, bulk_archive
     api = APIRouter(prefix=s.api_prefix)
     for r in (auth.router, users.router, institutions.router, accounts.router, statements.router,
               transactions.router, reconciliation.router, automation.router, misc.router, webhooks.router,
-              browser_banking.router, finzola.router):
+              browser_banking.router, finzola.router, exports.router, mail_activity.router, bulk_archive.router):
         api.include_router(r)
 
     @api.get("/health", tags=["system"])

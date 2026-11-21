@@ -152,3 +152,30 @@ def test_unknown_format_rejected():
     assert detect_format(b"\x89PNG\r\n\x1a\n....").format == "unknown"
     with pytest.raises(ParserUnavailable):
         parser_for("docx")
+
+
+def test_positioned_pdf_preserves_columns_wrapped_narration_and_direction():
+    from app.statements.parsers.pdf import PdfParser
+    with fitz.open() as doc:
+        page = doc.new_page(width=700, height=700)
+        for x, text in [(40,'Date'),(145,'Narration'),(283,'Chq./Ref.No.'),(362,'Value Dt'),
+                        (405,'Withdrawal Amt.'),(491,'Deposit Amt.'),(565,'Closing Balance')]:
+            page.insert_text((x,100),text,fontsize=8)
+        for y, dt, desc, ref, debit, credit, balance in [
+                (125,'05/11/26','Salary payment','R1','','100.00','100.00'),
+                (160,'06/11/26','Card purchase','R2','20.00','','80.00')]:
+            for x,text in [(34,dt),(72,desc),(283,ref),(362,dt),(440,debit),(510,credit),(595,balance)]:
+                if text:
+                    page.insert_text((x,y),text,fontsize=8)
+        page.insert_text((72,174),'continued description',fontsize=8)
+        page.insert_text((72,200),'STATEMENT SUMMARY :-\nOpening Balance\nDr Count\nCr Count\nDebits\nCredits\nClosing Bal\n0.00\n1\n1\n20.00\n100.00\n80.00\nFrom : 01/11/2026\nTo : 30/11/2026',fontsize=8)
+        content=doc.tobytes()
+    result=PdfParser().parse(ParseInput(content=content,filename='synthetic.pdf',detected_format='pdf',account_currency='INR'))
+    assert len(result.rows)==2
+    assert result.rows[0].credit==Decimal('100')
+    assert result.rows[1].debit==Decimal('20')
+    assert result.rows[1].reference=='R2'
+    assert 'continued description' in result.rows[1].description
+    assert result.arithmetic_valid is True and result.running_balance_breaks==0
+    assert not result.opening_derived and not result.closing_derived
+    assert result.period_start == date(2026,11,1) and result.period_end == date(2026,11,30)

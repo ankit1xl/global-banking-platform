@@ -55,15 +55,16 @@ function RunModal({ open, onClose, accountId }: { open: boolean; onClose: () => 
   );
 }
 
-function ImportBook({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ImportBook({ open, onClose, accountId }: { open: boolean; onClose: () => void; accountId?: string }) {
   const [acc, setAcc] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  useEffect(() => { if (open) { setAcc(accountId ?? ''); setFile(null); } }, [open, accountId]);
   const ref = useRef<HTMLInputElement>(null);
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => accountsApi.list(), enabled: open });
   const imp = useAction(() => transactionsApi.importBook(acc, file!), { success: (r) => `${r.created} entries imported (${r.skipped_duplicates} duplicates skipped). ${r.reconciliations_queued ?? 0} reconciliation check(s) queued automatically.`,
     invalidate: [['book'], ['recon']], onSuccess: onClose });
   return (
-    <Modal open={open} onClose={onClose} title="Import cash-book entries" description="CSV or Excel with Date, Description, Amount (or Debit/Credit) and optional Reference columns. Re-imports are de-duplicated."
+    <Modal open={open} onClose={onClose} title="Import cash-book entries" description="Upload your internal accounting/ERP records, not the bank statement. CSV or Excel: Date, Description, Amount (or Debit/Credit), optional Reference. Re-imports are de-duplicated."
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!acc || !file} loading={imp.isPending} onClick={() => imp.mutate(undefined)}
         icon={<Upload className="h-4 w-4" />}>Import</Button></>}>
       <div className="space-y-4">
@@ -96,7 +97,7 @@ export default function Reconciliation() {
     { key: 'acc', header: 'Account', mobile: 'title', cell: (s) => <div><div className="font-medium text-ink">{s.account_name}</div>
       <div className="text-[12px] text-muted">{date(s.period_start)} – {date(s.period_end)} · {s.trigger}</div></div> },
     { key: 'st', header: 'Status', mobile: 'meta', cell: (s) => <StatusBadge status={s.status} /> },
-    { key: 'scope', header: 'Checks', cell: (s) => <span className="text-xs text-muted">{s.summary?.has_book_side ? 'Bank + cash-book' : 'Statement integrity'}</span> },
+    { key: 'scope', header: 'Checks', cell: (s) => <span className="text-xs text-muted">{s.summary?.has_book_side ? 'Bank + cash-book' : s.summary?.has_statement ? 'Statement integrity' : 'Evidence needed'}</span> },
     { key: 'm', header: 'Matched', align: 'right', cell: (s) => <span className="num">{s.matched_count}/{s.bank_transaction_count}</span> },
     { key: 'sg', header: 'Suggested', align: 'right', cell: (s) => <span className="num">{s.suggested_count}</span> },
     { key: 'ex', header: 'Exceptions', align: 'right', cell: (s) => <span className="num">{s.exception_count}</span> },
@@ -110,9 +111,9 @@ export default function Reconciliation() {
     <>
       <PageHeader eyebrow="Control" title="Reconciliation"
         subtitle="Validated statements reconcile automatically. Import the account’s cash-book to match your records; uncertain matches stay in review."
-        actions={can('reconciliation:write') && <>
-          <Button variant="outline" icon={<BookOpen className="h-4 w-4" />} onClick={() => setImp(true)}>Import cash-book</Button>
-          <Button icon={<GitCompareArrows className="h-4 w-4" />} onClick={() => setRun(true)}>Run reconciliation</Button></>} />
+        actions={<>
+          {can('transactions:write') && <Button variant="outline" icon={<BookOpen className="h-4 w-4" />} onClick={() => setImp(true)}>Import cash-book</Button>}
+          {can('reconciliation:write') && <Button icon={<GitCompareArrows className="h-4 w-4" />} onClick={() => setRun(true)}>Run reconciliation</Button>}</>} />
       <Card className="mb-4"><div className="grid gap-4 sm:grid-cols-3 text-sm">
         <div><p className="font-medium">Statement checks</p><p className="mt-1 text-muted">Opening balance + credits − debits is checked against the closing balance.</p></div>
         <div><p className="font-medium">Cash-book matching</p><p className="mt-1 text-muted">Import entries for the same account to compare amounts, dates and references.</p></div>
@@ -141,7 +142,7 @@ export default function Reconciliation() {
         {list.data && <Pagination page={page} pages={list.data.pages} total={list.data.total} pageSize={25} onPage={setPage} />}
       </Card>
       <RunModal open={run} onClose={() => setRun(false)} accountId={accountId} />
-      <ImportBook open={imp} onClose={() => setImp(false)} />
+      <ImportBook open={imp} accountId={accountId} onClose={() => setImp(false)} />
     </>
   );
 }

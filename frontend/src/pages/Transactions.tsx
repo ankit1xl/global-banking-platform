@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeftRight, Download, FileSpreadsheet, Filter, Search, Tags, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Card, DemoBadge, Field, Input, Select, StatusBadge } from '@/components/ui/primitives';
+import { TableExport, useTableSelection } from '@/components/ui/TableExport';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { Modal } from '@/components/ui/Modal';
 import { KeyValue, PageHeader } from '@/components/ui/layout';
@@ -10,7 +11,7 @@ import { EmptyState, TableSkeleton } from '@/components/ui/States';
 import { DebitCredit, Money } from '@/components/Money';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useAction } from '@/hooks/useMutationToast';
-import { accountsApi, transactionsApi } from '@/services/api';
+import { accountsApi, statementsApi, transactionsApi } from '@/services/api';
 import { download } from '@/services/http';
 import { useAuth } from '@/stores/auth';
 import type { Transaction } from '@/types/api';
@@ -50,8 +51,8 @@ export default function Transactions() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get('q') ?? '');
   const [page, setPage] = useState(1);
+  const [archived,setArchived]=useState(false);
   const [sort, setSort] = useState<{ key: string; order: 'asc' | 'desc' }>({ key: 'date', order: 'desc' });
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showFilters, setShowFilters] = useState(false);
   const [catModal, setCatModal] = useState(false);
   const [catId, setCatId] = useState('');
@@ -60,9 +61,14 @@ export default function Transactions() {
   const dq = useDebounce(q);
   const filters = useMemo(() => Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) ?? undefined])), [params]);
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => accountsApi.list() });
+  const statements = useQuery({ queryKey: ['transaction-statements', filters.account_id],
+    queryFn: () => statementsApi.list({ account_id: filters.account_id, page_size: 5 }), refetchInterval: 10000 });
   const cats = useQuery({ queryKey: ['categories'], queryFn: transactionsApi.categories });
-  const list = useQuery({ queryKey: ['transactions', filters, dq, page, sort], placeholderData: (p) => p,
-    queryFn: () => transactionsApi.list({ ...filters, q: dq, page, page_size: 50, sort: sort.key, order: sort.order }) });
+  const list = useQuery({ queryKey: ['transactions', filters, dq, page, sort,archived], refetchInterval: 10000, placeholderData: (p) => p,
+    queryFn: () => transactionsApi.list({ ...filters, q: dq, page, page_size: 50,archived, sort: sort.key, order: sort.order }) });
+  const bulk=useTableSelection(JSON.stringify({...filters,q:dq,archived}),list.data?.items);
+  const selected=bulk.all?new Set<string>():bulk.selected;
+  const setSelected=bulk.onSelect;
   const categorise = useAction(() => transactionsApi.categorise([...selected], catId || null), {
     success: (r) => `${r.updated} transaction(s) categorised`, invalidate: [['transactions']],
     onSuccess: () => { setCatModal(false); setSelected(new Set()); } });
@@ -73,8 +79,8 @@ export default function Transactions() {
     ids: onlySelected ? [...selected].join(',') : undefined });
 
   const cols: Column<Transaction>[] = [
-    { key: 'date', header: 'Date', sortable: true, cell: (t) => <div className="whitespace-nowrap text-[13px]">{date(t.booking_date)}
-      {t.value_date && t.value_date !== t.booking_date && <div className="text-[11px] text-muted">Value {date(t.value_date, { day: '2-digit', month: 'short' })}</div>}</div> },
+    { key: 'date', header: 'Transaction date', sortable: true, mobile: 'field', cell: (t) => <div className="whitespace-nowrap text-[13px]"><time dateTime={t.booking_date} className="font-medium text-ink">{date(t.booking_date)}</time>
+      {t.value_date && t.value_date !== t.booking_date && <div className="text-[11px] text-muted">Value date {date(t.value_date)}</div>}</div> },
     { key: 'description', header: 'Description', sortable: true, mobile: 'title', cell: (t) => (
       <div className="min-w-0 max-w-[380px]"><div className="flex items-center gap-2"><span className="truncate text-ink">{t.description}</span>
         <DemoBadge show={t.is_demo} />{t.duplicate_suspect && <Badge tone="warning">Possible duplicate</Badge>}</div>
@@ -83,6 +89,7 @@ export default function Transactions() {
     { key: 'balance', header: 'Balance', align: 'right', cell: (t) => <Money value={t.running_balance} currency={t.currency} className="text-muted" /> },
     { key: 'category', header: 'Category', cell: (t) => t.category ? <span className="inline-flex items-center gap-1.5 text-[13px]">
       <span className="h-2 w-2 rounded-full" style={{ background: t.category.colour }} />{t.category.name}</span> : <span className="text-muted text-[13px]">—</span> },
+    { key: 'source', header: 'Evidence', cell: (t) => t.statement_id ? <Link className="text-brand-600 underline" to={`/statements/${t.statement_id}`} onClick={(e) => e.stopPropagation()}>Statement &amp; screen</Link> : <span>{t.source}</span> },
     { key: 'recon', header: 'Reconciliation', cell: (t) => <StatusBadge status={t.reconciliation_status} /> },
   ];
 
@@ -94,6 +101,15 @@ export default function Transactions() {
           <Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={() => download('/transactions/export', exportQuery('csv', false), 'transactions.csv')}>CSV</Button>
           <Button variant="outline" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => download('/transactions/export', exportQuery('xlsx', false), 'transactions.xlsx')}>Excel</Button>
         </>} />
+      {data?.total === 0 && !activeCount && !dq && <Card className="mb-4">
+        <p className="font-medium">Transactions come from extracted bank rows</p>
+        <p className="text-sm text-muted">A balance screenshot alone does not contain transaction history. Open the source statement below to unlock or review extraction. Exact repeated imports merge automatically; possible duplicates stay flagged for review.</p>
+        {statements.data?.items.map((statement) => <div key={statement.id} className="mt-2 flex flex-wrap gap-3 text-sm">
+          <Link className="text-brand-600 underline" to={`/statements/${statement.id}`}>Open statement ? {date(statement.period_start)} ? {date(statement.period_end)}</Link>
+          <StatusBadge status={statement.processing_status} />
+        </div>)}
+        {!statements.data?.items.length && <Link className="text-brand-600 underline text-sm" to="/statements">Upload a bank statement</Link>}
+      </Card>}
       <Card padded={false}>
         <div className="flex flex-col gap-3 p-4 border-b border-line">
           <div className="flex flex-col sm:flex-row gap-3">
@@ -139,9 +155,10 @@ export default function Transactions() {
             <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
           </div>
         )}
+        <TableExport archived={archived} onArchiveViewChange={v=>{setArchived(v);setPage(1);}} onChanged={()=>setPage(1)} resource="transactions" filters={{...filters,q:dq,archived}} total={data?.total ?? 0} selection={bulk} />
         <DataTable columns={cols} rows={data?.items} rowKey={(t) => t.id} loading={list.isFetching} error={list.error}
           sort={sort} onSort={(k) => setSort((s) => ({ key: k, order: s.key === k && s.order === 'desc' ? 'asc' : 'desc' }))}
-          selectable selected={selected} onSelect={setSelected} onRowClick={(t) => setDetail(t.id)}
+          selectable selected={bulk.tableSelected} onSelect={(next)=>{bulk.onSelect(next);setSelected(next);}} onRowClick={(t) => setDetail(t.id)}
           empty={<EmptyState icon={<ArrowLeftRight className="h-6 w-6" />} title="No transactions found"
             body={activeCount || dq ? 'Try removing some filters.' : 'Transactions appear after the first collection or statement upload.'} />} />
         {data && <Pagination page={page} pages={data.pages} total={data.total} pageSize={50} onPage={setPage} />}

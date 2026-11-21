@@ -108,9 +108,11 @@ def book_entry(b: BookEntry) -> dict[str, Any]:
 
 
 def recon_session(s: ReconciliationSession, account_name: str | None = None) -> dict[str, Any]:
+    incomplete = not s.summary.get("has_book_side") and not s.summary.get("has_statement")
+    status = "completed_with_exceptions" if incomplete and s.status == "balanced" else s.status
     return {"id": str(s.id), "account_id": str(s.account_id), "account_name": account_name,
             "statement_id": str(s.statement_id) if s.statement_id else None, "period_start": s.period_start,
-            "period_end": s.period_end, "status": s.status, "trigger": s.trigger, "rules": s.rules,
+            "period_end": s.period_end, "status": status, "trigger": s.trigger, "rules": s.rules,
             "engine_version": s.engine_version, "bank_transaction_count": s.bank_transaction_count,
             "book_entry_count": s.book_entry_count, "matched_count": s.matched_count,
             "suggested_count": s.suggested_count, "unmatched_bank_count": s.unmatched_bank_count,

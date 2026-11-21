@@ -74,6 +74,43 @@ def update_mail_settings(account_id: uuid.UUID, body: MailUpdate, db: DB,
     return public_settings(db, account)
 
 
+@router.post("/accounts/{account_id}/send-balance-report", status_code=202)
+def send_balance_report(account_id: uuid.UUID, db: DB, p: Principal = require("accounts:write")) -> dict:
+    from app.balances.service import alert_balance
+    from app.services.monitoring import settings_for
+    from app.services.account_mail import ready
+    from app.automation.queue import enqueue
+    account=banking.get_account(db,p.tenant_id,account_id)
+    monitoring=settings_for(db,account)
+    if account.is_demo or not monitoring.email_enabled or account.low_balance_threshold is None:
+        raise ValidationFailed("Enable this real account's balance alerts and set its target first")
+    if not ready(db,account):
+        raise ValidationFailed("Save this account's SMTP sender settings first")
+    balance=alert_balance(db,account)
+    if balance is None:
+        raise ValidationFailed("No verified balance is available. Complete a bank check or validate a statement first")
+    active=db.scalar(select(AutomationJob).where(AutomationJob.tenant_id==p.tenant_id,
+        AutomationJob.account_id==account.id,AutomationJob.job_type.in_(("balance_email","low_balance_email")),
+        AutomationJob.status.in_(("queued","running","retry_scheduled","awaiting_user")),
+        AutomationJob.payload["balance_id"].astext==str(balance.id)).with_for_update().limit(1))
+    if active:
+        if active.status!="running":
+            from app.automation.queue import now
+            active.trigger="manual"
+            active.payload={**(active.payload or {}),"user_requested_delivery":True}
+            active.status="queued"
+            active.run_after=now()
+        audit(db,action="account.balance_email.request",tenant_id=p.tenant_id,actor_user_id=p.user_id,
+            entity_type="bank_account",entity_id=account.id,meta={"job_id":str(active.id),"coalesced":True})
+        return {"job_id":str(active.id),"created":False,"status":active.status,"balance_as_of":balance.as_of}
+    job,created=enqueue(db,tenant_id=p.tenant_id,account_id=account.id,job_type="balance_email",
+        payload={"balance_id":str(balance.id),"user_requested_delivery":True},trigger="manual",created_by=p.user_id,
+        idempotency_key=f"manual-balance:{account.id}:{balance.id}:{datetime.now(UTC):%Y%m%d%H%M}")
+    audit(db,action="account.balance_email.request",tenant_id=p.tenant_id,actor_user_id=p.user_id,
+        entity_type="bank_account",entity_id=account.id,meta={"job_id":str(job.id),"balance_id":str(balance.id)})
+    return {"job_id":str(job.id),"created":created,"status":job.status,"balance_as_of":balance.as_of}
+
+
 @router.get("/accounts/{account_id}/bank-observation")
 def bank_observation(account_id: uuid.UUID, db: DB, p: Principal = require("accounts:read")) -> dict:
     from decimal import Decimal
@@ -84,10 +121,17 @@ def bank_observation(account_id: uuid.UUID, db: DB, p: Principal = require("acco
     if row is None:
         return {"available": False, "screenshot_available": False, "target": S.money(account.low_balance_threshold)}
     value = row.value
+    from app.statements.storage import resolve, sha256_bytes
+    image_available=False
+    if value.get("image_path") and value.get("image_sha256"):
+        try:
+            image_available=sha256_bytes(resolve("bank_evidence",p.tenant_id,value["image_path"]).read_bytes())==value["image_sha256"]
+        except Exception:
+            pass
     below = Decimal(value["amount"]) < account.low_balance_threshold if account.low_balance_threshold is not None else None
     return {"available": True, "amount": value["amount"], "currency": value["currency"],
         "balance_type": value["balance_type"], "captured_at": value["captured_at"], "source": value["source"],
-        "screenshot_available": value.get("screenshot_available", False),
+        "screenshot_available": image_available, "screenshot_error": None if image_available else "Saved screenshot is unavailable or failed verification. Run a new bank check.",
         "target": S.money(account.low_balance_threshold), "below_target": below}
 
 
@@ -377,15 +421,24 @@ def gocardless_requisition(connection_id: uuid.UUID, body: GoCardlessRequisition
 
 # ---- balances ----------------------------------------------------------------
 @router.get("/balances")
-def balances(db: DB, p: Principal = require("accounts:read")) -> list[dict]:
+def balances(db: DB, p: Principal = require("accounts:read"), include_demo: bool = True, archived: bool = False) -> list[dict]:
     accs = {a.id: a for a in db.scalars(select(BankAccount).where(BankAccount.tenant_id == p.tenant_id,
-                                                                  BankAccount.deleted_at.is_(None)))}
+                                                                  BankAccount.deleted_at.is_(None), BankAccount.is_demo.is_(False) if not include_demo else True))}
+    from app.services.list_archive import scope
+    visible=set(db.scalars(scope(select(BankAccount.id).where(BankAccount.tenant_id==p.tenant_id),BankAccount,"balances",p.tenant_id,archived)).all())
+    accs={aid:a for aid,a in accs.items() if aid in visible}
     rows = latest_balances(db, p.tenant_id, list(accs)) if accs else []
     out: dict[uuid.UUID, dict] = {aid: {"account_id": str(aid), "account_name": a.nickname, "currency": a.currency,
                                         "institution": a.institution.name, "is_demo": a.is_demo, "balances": {}}
                                   for aid, a in accs.items()}
     for b in rows:
         out[b.account_id]["balances"][b.balance_type] = S.balance(b)
+    from app.balances.service import alert_balance
+    for aid,a in accs.items():
+        selected=alert_balance(db,a)
+        out[aid]["monitoring"]={"target":S.money(a.low_balance_threshold),
+            "selected_balance_id":str(selected.id) if selected else None,
+            "below_target":selected.amount<a.low_balance_threshold if selected and a.low_balance_threshold is not None else None}
     return list(out.values())
 
 

@@ -4,7 +4,6 @@ Commands come from tenant/job-scoped local review records, never arbitrary JavaS
 Authentication values, cookies and response bodies are excluded from inspection.
 """
 import re
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -68,7 +67,7 @@ def observed_available_amount(text):
 
 
 def run_command(db, job, page, profile, masked_number, screenshot_callback=None):
-    from app.integrations.banks.browser_engine import read_only_click, validate_download
+    from app.integrations.banks.browser_engine import capture_statement_screen, read_only_click, validate_download
     from app.integrations.banks.profiles import validate_url
     setting = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == job.tenant_id,
         SystemSetting.key == f"browser_review:{job.id}").execution_options(populate_existing=True))
@@ -103,12 +102,15 @@ def run_command(db, job, page, profile, masked_number, screenshot_callback=None)
                 raise ValueError("Authentication must be completed before capture")
             from app.statements.storage import save_generated, sha256_bytes
             image_path = image_sha = None
-            if screenshot_callback is not None:
-                png = page.screenshot(type="png", full_page=False,
-                    mask=[page.locator('input, textarea, [contenteditable="true"]')])
-                image_path = save_generated("bank_evidence", job.tenant_id,
-                    f"observations/{job.account_id}/{job.id}.png", png)
-                image_sha = sha256_bytes(png)
+            png = capture_statement_screen(page)
+            if not png:
+                raise ValueError("Bank screenshot capture failed; keep the account page open")
+            image_path = save_generated("bank_evidence", job.tenant_id,
+                f"observations/{job.account_id}/{job.id}.png", png)
+            image_sha = sha256_bytes(png)
+            from app.statements.storage import resolve
+            if sha256_bytes(resolve("bank_evidence", job.tenant_id, image_path).read_bytes()) != image_sha:
+                raise ValueError("Bank screenshot could not be verified on disk")
             observation = {"amount": str(amount), "currency": "INR", "balance_type": "available",
                 "captured_at": datetime.now(UTC).isoformat(), "source": "bank_page_observed",
                 "account_suffix": suffix, "image_path": image_path, "image_sha256": image_sha,
@@ -149,6 +151,9 @@ def run_command(db, job, page, profile, masked_number, screenshot_callback=None)
                     raise ValueError("Account identity selector required")
                 if not account_matches(page.locator(selector), suffix):
                     raise ValueError("Selected account identity does not match")
+                screen = capture_statement_screen(page) if screenshot_callback else None
+                if screenshot_callback and screen is None:
+                    raise ValueError("Screenshot capture failed before download")
                 with page.expect_download(timeout=45000) as pending:
                     read_only_click(target, label)
                 download = pending.value
@@ -162,11 +167,10 @@ def run_command(db, job, page, profile, masked_number, screenshot_callback=None)
                 name = "bank-statement" + extension
                 validate_download(content, name, ["pdf", "csv", "xlsx", "xls"])
                 files = [(name, content)]
-                if screenshot_callback:
-                    with suppress(Exception):
-                        screenshot_callback(page.screenshot(type="png", full_page=False,
-                            mask=[page.locator('input, textarea, [contenteditable="true"]')]))
-                result = {"statement_captured": True, "size_bytes": len(content)}
+                if screenshot_callback and screen is not None:
+                    screenshot_callback(screen)
+                result = {"statement_captured": True, "size_bytes": len(content),
+                          "bank_screenshot_available": screen is not None}
             else:
                 read_only_click(target, label)
                 result = {"clicked": label}

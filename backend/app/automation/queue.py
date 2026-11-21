@@ -74,7 +74,7 @@ _CLAIM_SQL = text("""
           AND j.run_after <= now()
           AND j.cancel_requested = false
           AND (COALESCE(s.paused, false) = false OR
-               (j.trigger = 'manual' AND j.payload->>'user_requested_browser' = 'true'))
+               (j.trigger = 'manual' AND (j.payload->>'user_requested_browser' = 'true' OR j.payload->>'user_requested_delivery' = 'true')))
         ORDER BY j.priority, j.run_after
         FOR UPDATE OF j SKIP LOCKED
         LIMIT :limit

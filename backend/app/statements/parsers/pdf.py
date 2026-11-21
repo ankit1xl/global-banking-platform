@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from datetime import datetime
 
 import fitz
 from app.core.config import get_settings
@@ -55,6 +56,9 @@ class PdfParser(StatementParser):
                 result = normalize_table(table_rows, account_currency=data.account_currency)
                 if result.rows:
                     return result
+            positioned = self._positioned(doc, data)
+            if positioned is not None:
+                return positioned
             return self._lines(doc, data)
 
     @staticmethod
@@ -77,6 +81,69 @@ class PdfParser(StatementParser):
                     start = 1 if [str(c).strip() for c in extracted[0]] == [str(c).strip() for c in header] else 0
                     rows.extend(extracted[start:])
         return rows
+
+    @staticmethod
+    def _positioned(doc, data):
+        """HDFC text exports place each cell on a separate text line; use geometry."""
+        rows = [["Date", "Narration", "Reference", "Value date", "Debit", "Credit", "Balance"]]
+        for page in doc:
+            words = page.get_text("words")
+            anchors = []
+            for label in ("Date", "Narration", "Chq./Ref.No.", "Value", "Withdrawal", "Deposit", "Closing"):
+                matches = [w for w in words if w[4] == label]
+                if not matches:
+                    anchors = []
+                    break
+                anchors.append(matches[0])
+            if len(anchors) != 7 or max(w[1] for w in anchors) - min(w[1] for w in anchors) > 3:
+                return None
+            if any(anchors[i][0] >= anchors[i+1][0] for i in range(6)):
+                return None
+            header_y = max(w[3] for w in anchors)
+            boundaries = [anchors[0][2] + 5, anchors[2][0] - 8, anchors[3][0] - 5,
+                          anchors[4][0] - 5, anchors[5][0] - 8, anchors[6][0] - 8]
+            stops = [w[1] for w in words if w[1] > header_y and w[4] in ("STATEMENT", "Generated", "Page")]
+            bottom = min(stops) if stops else page.rect.height
+            starts = sorted([w for w in words if header_y < w[1] < bottom
+                and (w[0]+w[2])/2 < boundaries[0] and re.fullmatch(r"\d{2}/\d{2}/\d{2,4}", w[4])], key=lambda w:w[1])
+            for index, start in enumerate(starts):
+                end = starts[index+1][1] - 1 if index+1 < len(starts) else bottom
+                cells = [[] for _ in range(7)]
+                for word in sorted(words, key=lambda w:(round(w[1], 1), w[0])):
+                    if start[1]-1 <= word[1] < end:
+                        x = (word[0]+word[2])/2
+                        column = sum(x > boundary for boundary in boundaries)
+                        cells[column].append(word[4])
+                row = [" ".join(cell) for cell in cells]
+                # Never infer debit/credit from narration or a missing amount column.
+                if not row[1] or not re.fullmatch(_AMT, row[6]) or not (row[4] or row[5]):
+                    return None
+                if any(value and not re.fullmatch(_AMT, value) for value in row[4:6]):
+                    return None
+                rows.append(row)
+        if len(rows) == 1:
+            return None
+        text = "\n".join(page.get_text("text") for page in doc)
+        summary = re.search(r"STATEMENT\s+SUMMARY\s*:-?\s*Opening Balance\s+Dr Count\s+Cr Count\s+Debits\s+Credits\s+Closing Bal\s+([\d,.]+)\s+(\d+)\s+(\d+)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)", text)
+        if summary:
+            rows.insert(1, ["", "Opening balance", "", "", "", "", summary[1]])
+            rows.append(["", "Closing balance", "", "", "", "", summary[6]])
+        result = normalize_table(rows, account_currency=data.account_currency)
+        if summary:
+            from app.statements.normalize import parse_amount
+            if (result.total_debits != parse_amount(summary[4]) or result.total_credits != parse_amount(summary[5])
+                    or sum(r.debit > 0 for r in result.rows) != int(summary[2])
+                    or sum(r.credit > 0 for r in result.rows) != int(summary[3])):
+                result.arithmetic_valid = False
+                result.warn("pdf_summary_mismatch", "Extracted rows do not match the bank statement summary")
+        period = re.search(r"From\s*:\s*(\d{2}/\d{2}/\d{4})\s+To\s*:\s*(\d{2}/\d{2}/\d{4})", text)
+        if period:
+            start, end = (datetime.strptime(period[i], "%d/%m/%Y").date() for i in (1, 2))
+            if start <= end and all(start <= r.booking_date <= end for r in result.rows):
+                result.period_start, result.period_end = start, end
+        if result.running_balance_breaks or result.arithmetic_valid is not True:
+            result.warn("pdf_position_review", "PDF column extraction requires review against the original")
+        return result
 
     def _lines(self, doc: fitz.Document, data: ParseInput, *, page_texts=None) -> NormalizedStatement:
         """Fallback: Date  Description  [Debit/Amount]  [Credit]  Balance — the last amount is the balance."""

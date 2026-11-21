@@ -274,3 +274,32 @@ def test_each_account_uses_its_own_target_and_recipient(client, owner, monkeypat
         assert 'Target: 1,500.00 INR' in deliveries['second@example.com'].get_body(preferencelist=('plain',)).get_content()
     finally:
         get_settings.cache_clear()
+
+
+def test_demo_snapshot_cannot_send_email_for_real_account(client, owner):
+    from app.models.banking import AccountBalance
+    account = _hdfc_manual_account(client)
+    assert configure(client, account).status_code == 200
+    with session_scope() as db:
+        bank = db.get(BankAccount, uuid.UUID(account['id']))
+        record_snapshot(db, account=bank, balance_type='available', amount=Decimal('1'),
+                        currency='INR', as_of=datetime.now(UTC), source='demo')
+        balance = db.scalar(select(AccountBalance).where(AccountBalance.account_id == bank.id))
+        balance.is_demo = True
+        db.flush()
+        check_low_balance(db, bank)
+        assert db.scalar(select(AutomationJob.id).where(AutomationJob.job_type == 'balance_email')) is None
+
+
+def test_statement_screen_retries_capture_and_skips_authentication():
+    from app.integrations.banks.browser_engine import capture_statement_screen
+    page = MagicMock()
+    page.locator.return_value.count.return_value = 0
+    page.screenshot.side_effect = [RuntimeError('rendering'), b'png-evidence']
+    assert capture_statement_screen(page) == b'png-evidence'
+    assert page.screenshot.call_count == 2
+    assert page.screenshot.call_args.kwargs['full_page'] is True
+    page.screenshot.reset_mock()
+    page.locator.return_value.count.return_value = 1
+    assert capture_statement_screen(page) is None
+    page.screenshot.assert_not_called()

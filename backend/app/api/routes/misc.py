@@ -30,33 +30,33 @@ an = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
 @an.get("/summary")
-def summary(db: DB, p: Principal = require("dashboard:read")) -> dict:
-    return analytics.summary(db, p.tenant_id)
+def summary(db: DB, p: Principal = require("dashboard:read"), currency: str | None = Query(None, pattern="^[A-Z]{3}$"), include_demo: bool = True) -> dict:
+    return analytics.summary(db, p.tenant_id, currency=currency, include_demo=include_demo)
 
 
 @an.get("/balance-history")
-def balance_history(db: DB, p: Principal = require("dashboard:read"), days: int = Query(90, ge=7, le=730)) -> dict:
-    return analytics.balance_history(db, p.tenant_id, days)
+def balance_history(db: DB, p: Principal = require("dashboard:read"), days: int = Query(90, ge=7, le=730), currency: str | None = Query(None, pattern="^[A-Z]{3}$"), include_demo: bool = True) -> dict:
+    return analytics.balance_history(db, p.tenant_id, days, currency=currency, include_demo=include_demo)
 
 
 @an.get("/cash-flow")
-def cash_flow(db: DB, p: Principal = require("dashboard:read"), days: int = Query(30, ge=7, le=365)) -> dict:
-    return analytics.cash_flow(db, p.tenant_id, days)
+def cash_flow(db: DB, p: Principal = require("dashboard:read"), days: int = Query(30, ge=7, le=365), currency: str | None = Query(None, pattern="^[A-Z]{3}$"), include_demo: bool = True) -> dict:
+    return analytics.cash_flow(db, p.tenant_id, days, currency=currency, include_demo=include_demo)
 
 
 @an.get("/monthly")
-def monthly(db: DB, p: Principal = require("dashboard:read"), months: int = Query(12, ge=1, le=36)) -> dict:
-    return analytics.monthly_activity(db, p.tenant_id, months)
+def monthly(db: DB, p: Principal = require("dashboard:read"), months: int = Query(12, ge=1, le=36), currency: str | None = Query(None, pattern="^[A-Z]{3}$"), include_demo: bool = True) -> dict:
+    return analytics.monthly_activity(db, p.tenant_id, months, currency=currency, include_demo=include_demo)
 
 
 @an.get("/distributions")
-def distributions(db: DB, p: Principal = require("dashboard:read")) -> dict:
-    return analytics.distributions(db, p.tenant_id)
+def distributions(db: DB, p: Principal = require("dashboard:read"), currency: str | None = Query(None, pattern="^[A-Z]{3}$"), include_demo: bool = True) -> dict:
+    return analytics.distributions(db, p.tenant_id, currency=currency, include_demo=include_demo)
 
 
 @an.get("/reconciliation-performance")
-def recon_perf(db: DB, p: Principal = require("dashboard:read"), weeks: int = Query(12, ge=1, le=104)) -> dict:
-    return analytics.reconciliation_performance(db, p.tenant_id, weeks)
+def recon_perf(db: DB, p: Principal = require("dashboard:read"), weeks: int = Query(12, ge=1, le=104), include_demo: bool = True) -> dict:
+    return analytics.reconciliation_performance(db, p.tenant_id, weeks, include_demo=include_demo)
 
 
 # ---- reports ---------------------------------------------------------------
@@ -162,11 +162,13 @@ au = APIRouter(prefix="/audit-logs", tags=["audit"])
 
 
 @au.get("")
-def audit_logs(db: DB, p: Principal = require("audit:read"), action: str | None = None,
+def audit_logs(db: DB, p: Principal = require("audit:read"), archived: bool = False, action: str | None = None,
                entity_type: str | None = None, actor_user_id: uuid.UUID | None = None, outcome: str | None = None,
                date_from: date | None = None, date_to: date | None = None, page: int = Query(1, ge=1),
                page_size: int = Query(50, ge=1, le=200)) -> dict:
     q = select(AuditLog).where(AuditLog.tenant_id == p.tenant_id)
+    from app.services.list_archive import scope
+    q=scope(q,AuditLog,"audit",p.tenant_id,archived)
     if action:
         q = q.where(AuditLog.action.ilike(f"{action}%"))
     if entity_type:

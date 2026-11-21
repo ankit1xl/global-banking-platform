@@ -160,6 +160,81 @@ def browser_collect(ctx, *, login_only=False):
     today = datetime.now(UTC).date()
     start = date.fromisoformat(job.payload["date_from"]) if job.payload.get("date_from") else today - timedelta(days=30)
     end = date.fromisoformat(job.payload["date_to"]) if job.payload.get("date_to") else today
+    completed = [False, None]
+    def finalize(files):
+        if login_only and job.result.get("observation_captured"):
+            now = datetime.now(UTC)
+            account.last_sync_at = account.last_successful_sync_at = now
+            account.last_sync_error = None
+            account.connection_health = "not_applicable" if account.connection.provider.code == "manual_upload" else "healthy"
+            account.last_sync_result = {**job.result, "source": "bank_page_observed", "live_balance": True}
+            return account.last_sync_result
+        if login_only and not files:
+            return {**job.result, "data_retrieved": False, "profile_key": profile.key,
+                    "message": "Official login opened; this is not a bank sync or verified connection"}
+        if login_only and files and not job.payload.get("statement_review"):
+            raise ConfigurationMissing("Statement capture was not requested for this login session")
+        if not files:
+            raise ConfigurationMissing("Bank did not deliver a statement; no successful sync recorded")
+        added = duplicates = 0
+        statement_ids=[]
+        capture_only = login_only and bool(files)
+        for name, content in files:
+            validate_download(content, name, ["pdf", "csv", "xlsx", "xls"] if capture_only else profile.formats)
+            st, duplicate = register_statement(db, account=account, content=content, filename=name,
+                                                source="browser_download")
+            statement_ids.append(str(st.id))
+            if screenshot:
+                from app.statements.storage import save_generated, sha256_bytes
+                from app.models.system import SystemSetting
+                path = save_generated("bank_evidence", account.tenant_id, f"{st.id}.png", screenshot[-1])
+                key = f"statement_evidence:{st.id}"
+                evidence = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == account.tenant_id,
+                                                                 SystemSetting.key == key))
+                if evidence is None:
+                    evidence = SystemSetting(tenant_id=account.tenant_id, key=key)
+                    db.add(evidence)
+                evidence.value = {"path": path, "captured_at": datetime.now(UTC).isoformat(), "source": "bank_statement_screen",
+                                  "sha256": sha256_bytes(screenshot[-1]), "job_id": str(job.id)}
+            duplicates += int(duplicate)
+            if not duplicate:
+                added += 1
+                queue.enqueue(db, tenant_id=job.tenant_id, job_type="parse_statement", account_id=account.id,
+                              payload={"statement_id": str(st.id)}, idempotency_key=f"parse:{st.id}",
+                              trigger="pipeline", parent_job_id=job.id, priority=50)
+        # Parsing records statement balances; never invent a live available/ledger balance here.
+        now = datetime.now(UTC)
+        account.last_sync_at = account.last_successful_sync_at = now
+        account.last_sync_error = None
+        account.connection_health = "not_applicable" if capture_only and account.connection.provider.code == "manual_upload" else "healthy"
+        if account.connection.provider.code == "browser_automation":
+            account.connection.status = "requires_auth"  # browser cookies are destroyed; next run needs user login
+        account.connection.last_success_at = now
+        account.connection.last_error = None
+        account.connection.consecutive_failures = 0
+        result = {"data_retrieved": True, "statements_new": added, "statements_duplicate": duplicates,
+                  "profile_key": profile.key, "source": "browser_download", "parsing": "queued", "statement_ids": statement_ids,
+                  "next_login": "user_action_required", "bank_screenshot_available": bool(screenshot),
+                  "screenshot_error": None if screenshot else "Bank screen capture unavailable; statement file was retained"}
+        if capture_only:
+            result.update(capture_only=True, live_balance=False)
+        account.last_sync_result = result
+        return result
+    def before_close(files,page=None):
+        result=finalize(files)
+        job.result=result
+        db.commit()
+        # Let the ordinary workers process this account's saved parse/email jobs.
+        # The separate desktop-browser lock still prevents a second bank window.
+        if getattr(ctx,"release_account_lock",None):
+            ctx.release_account_lock()
+        from app.automation.browser_completion import wait_for_completion
+        completion=wait_for_completion(ctx,account,monitoring.verification_wait_seconds,wait=(lambda:page.wait_for_timeout(1000)) if page is not None else None)
+        result={**result,**completion}
+        job.result=result
+        account.last_sync_result=result
+        db.commit()
+        completed[:]=[True,result]
     # A single visible bank browser per desktop, even across worker processes/accounts.
     with get_engine().connect() as lock:
         if not lock.execute(text("SELECT pg_try_advisory_lock(1748123901)")).scalar():
@@ -201,7 +276,8 @@ def browser_collect(ctx, *, login_only=False):
                         command.value = {**step, "status": "pending"}
                         db.commit()
                 captured = review_module.run_command(db, job, page, profile, account.account_number_masked,
-                                       screenshot.append if monitoring.capture_statement_screenshot else None)
+                                       screenshot.append if monitoring.capture_statement_screenshot or
+                                       (command and command.value.get("action") == "download") else None)
                 if command and command.value.get("status") == "succeeded" and command.value.get("action") in ("inspect", "capture_observation"):
                     if command.value.get("action") == "capture_observation":
                         from app.balances.service import record_snapshot, check_low_balance
@@ -215,7 +291,7 @@ def browser_collect(ctx, *, login_only=False):
                         capture_visible_balance(db, account, command.value.get("result", {}), job_id=job.id,
                                                 as_of=command.updated_at)
                     db.commit()
-                    if command.value.get("action") == "capture_observation":
+                    if command.value.get("action") == "capture_observation" and (not capture_flow or capture_step[0]+1>=len(capture_flow.get("steps",[]))):
                         from app.integrations.banks.browser_engine import BankObservationCaptured
                         job.result = {"data_retrieved": True, "observation_captured": True,
                                       **command.value.get("result", {}).get("observation", {})}
@@ -234,64 +310,15 @@ def browser_collect(ctx, *, login_only=False):
                              progress=progress, login_only=login_only, qr_login=qr_login,
                              verification_wait_seconds=monitoring.verification_wait_seconds,
                              session_control=session_control if job.payload.get("statement_review") else None,
-                             on_statement_screenshot=screenshot.append if monitoring.capture_statement_screenshot and not login_only else None)
+                             on_statement_screenshot=screenshot.append if not login_only or job.payload.get("statement_review") else None,
+                             on_collected=before_close,keep_open_on_error_seconds=monitoring.verification_wait_seconds)
         finally:
             lock.execute(text("SELECT pg_advisory_unlock(1748123901)"))
             lock.commit()
-    if login_only and job.result.get("observation_captured"):
-        now = datetime.now(UTC)
-        account.last_sync_at = account.last_successful_sync_at = now
-        account.last_sync_error = None
-        account.connection_health = "not_applicable" if account.connection.provider.code == "manual_upload" else "healthy"
-        account.last_sync_result = {**job.result, "source": "bank_page_observed", "live_balance": True}
-        return account.last_sync_result
-    if login_only and not files:
-        return {**job.result, "data_retrieved": False, "profile_key": profile.key,
-                "message": "Official login opened; this is not a bank sync or verified connection"}
-    if login_only and files and not job.payload.get("statement_review"):
-        raise ConfigurationMissing("Statement capture was not requested for this login session")
-    if not files:
-        raise ConfigurationMissing("Bank did not deliver a statement; no successful sync recorded")
-    added = duplicates = 0
-    capture_only = login_only and bool(files)
-    for name, content in files:
-        validate_download(content, name, ["pdf", "csv", "xlsx", "xls"] if capture_only else profile.formats)
-        st, duplicate = register_statement(db, account=account, content=content, filename=name,
-                                            source="browser_download")
-        if screenshot:
-            from app.statements.storage import save_generated
-            from app.models.system import SystemSetting
-            path = save_generated("bank_evidence", account.tenant_id, f"{st.id}.png", screenshot[-1])
-            key = f"statement_evidence:{st.id}"
-            evidence = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == account.tenant_id,
-                                                             SystemSetting.key == key))
-            if evidence is None:
-                evidence = SystemSetting(tenant_id=account.tenant_id, key=key)
-                db.add(evidence)
-            evidence.value = {"path": path, "captured_at": datetime.now(UTC).isoformat(), "source": "bank_statement_screen"}
-        duplicates += int(duplicate)
-        if not duplicate:
-            added += 1
-            queue.enqueue(db, tenant_id=job.tenant_id, job_type="parse_statement", account_id=account.id,
-                          payload={"statement_id": str(st.id)}, idempotency_key=f"parse:{st.id}",
-                          trigger="pipeline", parent_job_id=job.id, priority=50)
-    # Parsing records statement balances; never invent a live available/ledger balance here.
-    now = datetime.now(UTC)
-    account.last_sync_at = account.last_successful_sync_at = now
-    account.last_sync_error = None
-    account.connection_health = "not_applicable" if capture_only and account.connection.provider.code == "manual_upload" else "healthy"
-    if account.connection.provider.code == "browser_automation":
-        account.connection.status = "requires_auth"  # browser cookies are destroyed; next run needs user login
-    account.connection.last_success_at = now
-    account.connection.last_error = None
-    account.connection.consecutive_failures = 0
-    result = {"data_retrieved": True, "statements_new": added, "statements_duplicate": duplicates,
-              "profile_key": profile.key, "source": "browser_download", "parsing": "queued",
-              "next_login": "user_action_required"}
-    if capture_only:
-        result.update(capture_only=True, live_balance=False)
-    account.last_sync_result = result
-    return result
+    if not completed[0]:
+        return finalize(files)
+    return completed[1]
+
 
 
 def open_bank_login(ctx):

@@ -92,7 +92,8 @@ def convert(db: Session, tenant_id: uuid.UUID, amount: Decimal, base: str, quote
 def alert_balance(db: Session, account: BankAccount) -> AccountBalance | None:
     latest = [b for b in latest_balances(db, account.tenant_id, [account.id])
               if b.balance_type in ("available", "ledger", "current", "statement_closing")
-              and (b.source in ("provider", "statement", "demo") or
+              and (account.is_demo or not b.is_demo)
+              and (b.source in (("demo",) if account.is_demo else ("provider", "statement")) or
                    (b.source == "browser" and b.verification_status == "bank_page_observed"))]
     from app.models.statements import Statement
     # Only arithmetically validated statements can drive automatic financial alerts.
@@ -123,5 +124,5 @@ def check_low_balance(db: Session, account: BankAccount) -> None:
     if not account.is_demo and settings_for(db, account).email_enabled:
         from app.automation.queue import enqueue
         enqueue(db, tenant_id=account.tenant_id, account_id=account.id, job_type="balance_email",
-                payload={"balance_id": str(b.id)}, trigger="pipeline", priority=60,
+                payload={"balance_id": str(b.id)}, trigger="pipeline", priority=60, parent_job_id=b.job_id,
                 idempotency_key=f"balance-email:{account.id}:{b.id}:{account.low_balance_threshold}")

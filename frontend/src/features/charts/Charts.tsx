@@ -39,7 +39,7 @@ export function BalanceArea({ data, currency, height = 260 }: { data: { date: st
         <YAxis {...axisProps(t.axis)} width={64} tickFormatter={(v) => money(v, undefined, { compact: true })} />
         <Tooltip contentStyle={t.tooltip} labelFormatter={(v) => fmtDate(String(v))}
           formatter={(v: number) => [money(v, currency), 'Balance']} />
-        <Area type="monotone" dataKey="balance" stroke={t.primary} strokeWidth={2} fill="url(#balFill)" dot={false}
+        <Area isAnimationActive={false} type="monotone" dataKey="balance" stroke={t.primary} strokeWidth={2} fill="url(#balFill)" dot={false}
           activeDot={{ r: 4 }} />
       </AreaChart>
     </ResponsiveContainer>
@@ -61,8 +61,8 @@ export function FlowBars({ data, currency, height = 260, xKey = 'date', inKey = 
           labelFormatter={(v) => isMonth ? fmtDate(`${v}-01`, { month: 'long', year: 'numeric' }) : fmtDate(String(v))}
           formatter={(v: number, name: string) => [money(v, currency), name]} />
         <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, color: t.axis }} />
-        <Bar dataKey={inKey} name="Money in" fill={SERIES.olive} radius={[4, 4, 0, 0]} maxBarSize={28} />
-        <Bar dataKey={outKey} name="Money out" fill={t.primary} radius={[4, 4, 0, 0]} maxBarSize={28} />
+        <Bar isAnimationActive={false} dataKey={inKey} name="Money in" fill={SERIES.olive} radius={[4, 4, 0, 0]} maxBarSize={28} />
+        <Bar isAnimationActive={false} dataKey={outKey} name="Money out" fill={t.primary} radius={[4, 4, 0, 0]} maxBarSize={28} />
       </BarChart>
     </ResponsiveContainer>
   );
@@ -71,16 +71,19 @@ export function FlowBars({ data, currency, height = 260, xKey = 'date', inKey = 
 export function Donut({ data, currency, height = 240 }: { data: { name: string; value: number; colour?: string }[];
   currency: string; height?: number }) {
   const t = useTheme();
-  const total = data.reduce((s, d) => s + (d.value || 0), 0);
+  data = data.filter(d=>Number.isFinite(d.value)&&d.value>0);
+  const total = data.reduce((s, d) => s + d.value, 0);
   return (
     <div className="flex flex-col sm:flex-row items-center gap-4">
       <div className="w-full sm:w-1/2" style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="92%" paddingAngle={2}
+            <Pie isAnimationActive={false} data={data} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="92%" paddingAngle={2}
               stroke="none">
               {data.map((d, i) => <Cell key={d.name} fill={d.colour ?? t.palette[i % t.palette.length]} />)}
             </Pie>
+            <text x="50%" y="48%" textAnchor="middle" fill={t.axis} fontSize={11}>Total</text>
+            <text x="50%" y="58%" textAnchor="middle" fill={t.primary} fontWeight={600} fontSize={15}>{money(total,currency,{compact:true})}</text>
             <Tooltip contentStyle={t.tooltip} formatter={(v: number, n: string) => [money(v, currency), n]} />
           </PieChart>
         </ResponsiveContainer>
@@ -90,7 +93,7 @@ export function Donut({ data, currency, height = 240 }: { data: { name: string; 
           <li key={d.name} className="flex items-center gap-2 min-w-0">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: d.colour ?? t.palette[i % t.palette.length] }} />
             <span className="truncate text-ink">{d.name}</span>
-            <span className="ml-auto num text-muted">{total ? `${((d.value / total) * 100).toFixed(0)}%` : '—'}</span>
+            <span className="ml-auto text-right"><span className="block num text-ink text-xs">{money(d.value,currency,{compact:true})}</span><span className="num text-muted text-xs">{total ? `${((d.value / total) * 100).toFixed(0)}%` : '—'}</span></span>
           </li>
         ))}
       </ul>
@@ -111,8 +114,8 @@ export function RateLine({ data, height = 220 }: { data: { week: string; match_r
         <Tooltip contentStyle={t.tooltip} labelFormatter={(v) => `Week of ${fmtDate(String(v))}`}
           formatter={(v: number, n: string) => [n === 'Match rate' ? `${(v * 100).toFixed(1)}%` : v, n]} />
         <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, color: t.axis }} />
-        <Line yAxisId="l" type="monotone" dataKey="match_rate" name="Match rate" stroke={SERIES.olive} strokeWidth={2} dot={{ r: 3 }} />
-        <Line yAxisId="r" type="monotone" dataKey="exceptions" name="Exceptions" stroke={SERIES.accent} strokeWidth={2} dot={{ r: 3 }} />
+        <Line isAnimationActive={false} yAxisId="l" type="monotone" dataKey="match_rate" name="Match rate" stroke={SERIES.olive} strokeWidth={2} dot={{ r: 3 }} />
+        <Line isAnimationActive={false} yAxisId="r" type="monotone" dataKey="exceptions" name="Exceptions" stroke={SERIES.accent} strokeWidth={2} dot={{ r: 3 }} />
       </LineChart>
     </ResponsiveContainer>
   );
@@ -128,7 +131,7 @@ export function HBars({ data, currency, height = 260 }: { data: { name: string; 
         <XAxis type="number" {...axisProps(t.axis)} tickFormatter={(v) => money(v, undefined, { compact: true })} />
         <YAxis type="category" dataKey="name" {...axisProps(t.axis)} width={120} />
         <Tooltip contentStyle={t.tooltip} cursor={{ fill: t.grid, opacity: 0.4 }} formatter={(v: number) => [money(v, currency), 'Amount']} />
-        <Bar dataKey="value" radius={[0, 4, 4, 0]} maxBarSize={18}>
+        <Bar isAnimationActive={false} dataKey="value" radius={[0, 4, 4, 0]} maxBarSize={18}>
           {data.map((d, i) => <Cell key={d.name} fill={d.colour ?? t.palette[i % t.palette.length]} />)}
         </Bar>
       </BarChart>

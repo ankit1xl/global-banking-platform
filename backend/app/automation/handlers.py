@@ -53,6 +53,7 @@ class PermanentJobError(Exception):
 class JobContext:
     db: Session
     job: AutomationJob
+    release_account_lock: Callable[[], None] | None = None
 
     def progress(self, pct: int, message: str) -> None:
         if queue.heartbeat(self.db, self.job.id, pct, message):

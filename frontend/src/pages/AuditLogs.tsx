@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ScrollText, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, Card, Input, Select, StatusBadge } from '@/components/ui/primitives';
+import { MailActivity } from '@/features/accounts/MailActivity';
+import { TableExport, useTableSelection } from '@/components/ui/TableExport';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
 import { Modal } from '@/components/ui/Modal';
 import { KeyValue, Notice, PageHeader } from '@/components/ui/layout';
@@ -13,19 +15,23 @@ import { dateTime } from '@/utils/format';
 
 export default function AuditLogs() {
   const [page, setPage] = useState(1);
+  const [archived,setArchived]=useState(false);
   const [action, setAction] = useState('');
   const [outcome, setOutcome] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [open, setOpen] = useState<AuditEntry | null>(null);
   const da = useDebounce(action);
-  const list = useQuery({ queryKey: ['audit', page, da, outcome, from, to],
-    queryFn: () => auditApi.list({ page, page_size: 50, action: da, outcome, date_from: from, date_to: to }) });
+  const list = useQuery({ queryKey: ['audit', page, da, outcome, from, to,archived],
+    queryFn: () => auditApi.list({ page, page_size: 50, action: da, outcome, date_from: from, date_to: to,archived }) });
 
+  const exportFilters={action:da,outcome,date_from:from,date_to:to,archived};
+  const selection=useTableSelection(JSON.stringify(exportFilters),list.data?.items);
   return (
     <>
       <PageHeader eyebrow="Governance" title="Audit logs" subtitle="An append-only record of every sign-in, configuration change, automation action and manual decision." />
       <Notice tone="info">Audit entries are immutable — the database rejects any update or deletion. Secrets, passcodes and full account numbers are redacted before storage.</Notice>
+      <MailActivity />
       <Card className="mt-4" padded={false}>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b border-line">
           <div className="relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
@@ -35,7 +41,8 @@ export default function AuditLogs() {
           <Input aria-label="From date" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} />
           <Input aria-label="To date" type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} />
         </div>
-        <DataTable rows={list.data?.items} rowKey={(a) => a.id} loading={list.isLoading} error={list.error} onRowClick={setOpen}
+        <TableExport archived={archived} onArchiveViewChange={v=>{setArchived(v);setPage(1);}} onChanged={()=>setPage(1)} resource="audit" filters={exportFilters} total={list.data?.total ?? 0} selection={selection} />
+        <DataTable selectable selected={selection.tableSelected} onSelect={selection.onSelect} rows={list.data?.items} rowKey={(a) => a.id} loading={list.isLoading} error={list.error} onRowClick={setOpen}
           empty={<EmptyState icon={<ScrollText className="h-6 w-6" />} title="No audit entries match" />} columns={[
             { key: 'ts', header: 'Time', cell: (a) => <span className="text-[13px] whitespace-nowrap">{dateTime(a.ts)}</span> },
             { key: 'action', header: 'Action', mobile: 'title', cell: (a) => <span className="font-mono text-[12.5px] text-ink">{a.action}</span> },

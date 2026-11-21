@@ -100,4 +100,18 @@ describe('Account monitoring', () => {
     expect(await screen.findByLabelText(/minimum balance target/i)).toBeDisabled();
     expect(screen.queryByRole('button', { name: /save monitoring/i })).toBeNull();
   });
+  it('shows SMTP fields immediately and queues only a verified-balance email request',async()=>{
+    signIn();let requested=false;
+    mockFetch({'/accounts/a1/monitoring':{...settings,email_configured:true,email_enabled:true,recipients:['recipient@example.com']},
+      '/accounts/a1/mail-settings':{configured:true,host:'smtp.example.com',port:587,sender:'sender@example.com',username:'',security:'starttls',password_saved:true},
+      '/accounts/a1/send-balance-report':()=>{requested=true;return {created:true,job_id:'mail-1'};}});
+    renderWithProviders(<MonitoringControls account={account} editable />);
+    expect(await screen.findByLabelText('SMTP host')).toBeVisible();
+    const button=await screen.findByRole('button',{name:'Send latest verified balance'});
+    await waitFor(()=>expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(()=>expect(requested).toBe(true));
+    expect(screen.getByRole('link',{name:'SMTP setup status & delivery history'})).toHaveAttribute('href','/audit-logs#mail-activity');
+  });
+
 });

@@ -5,6 +5,7 @@ import { CalendarClock, Hand, Pause, Play, Power, RotateCcw, Save } from 'lucide
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Card, CardHeader, DemoBadge, Field, Input, Select, StatusBadge, Toggle } from '@/components/ui/primitives';
+import { TableExport, useTableSelection } from '@/components/ui/TableExport';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { Notice, PageHeader, StatCard, Tabs } from '@/components/ui/layout';
@@ -67,12 +68,15 @@ export default function Automation() {
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<JobTab>((params.get('tab') as JobTab) || 'all');
   const [page, setPage] = useState(1);
+  const [archived,setArchived]=useState(false);
   const [confirmOff, setConfirmOff] = useState(false);
   const jobId = params.get('job');
   const accountFilter = params.get('account_id') ?? undefined;
   const ov = useQuery({ queryKey: ['automation'], queryFn: automationApi.overview, refetchInterval: 5000 });
-  const jobs = useQuery({ queryKey: ['jobs', tab, page, accountFilter], refetchInterval: 5000,
-    queryFn: () => automationApi.jobs({ status: TAB_STATUS[tab], page, page_size: 25, account_id: accountFilter }) });
+  const jobs = useQuery({ queryKey: ['jobs', tab, page, accountFilter,archived], refetchInterval: 5000,
+    queryFn: () => automationApi.jobs({ status: TAB_STATUS[tab], page, page_size: 25, account_id: accountFilter,archived }) });
+  const exportFilters={status:TAB_STATUS[tab],account_id:accountFilter,archived};
+  const selection=useTableSelection(JSON.stringify(exportFilters),jobs.data?.items);
   const inv = [['automation'], ['jobs'], ['analytics']];
   const master = useAction((v: boolean) => automationApi.master(v), { invalidate: inv,
     success: (s) => (s.master_enabled ? 'Automation switched on' : 'Automation switched off'), onSuccess: () => setConfirmOff(false) });
@@ -206,7 +210,8 @@ export default function Automation() {
         <div className="px-5 pt-4"><Tabs value={tab} onChange={(t) => { setTab(t); setPage(1); }} tabs={[
           { value: 'all', label: 'All jobs' }, { value: 'running', label: 'Running' }, { value: 'completed', label: 'Completed' },
           { value: 'failed', label: 'Failed', count: o?.jobs_24h.failed }, { value: 'intervention', label: 'Manual intervention', count: o?.active.awaiting_user }]} /></div>
-        <DataTable columns={jobCols} rows={jobs.data?.items} rowKey={(j) => j.id} loading={jobs.isLoading} error={jobs.error}
+        <TableExport archived={archived} onArchiveViewChange={v=>{setArchived(v);setPage(1);setTab('all');}} onChanged={()=>setPage(1)} resource="jobs" filters={exportFilters} total={jobs.data?.total ?? 0} selection={selection} />
+        <DataTable selectable selected={selection.tableSelected} onSelect={selection.onSelect} columns={jobCols} rows={jobs.data?.items} rowKey={(j) => j.id} loading={jobs.isLoading} error={jobs.error}
           onRowClick={(j) => setParams({ job: j.id })}
           empty={<EmptyState title={tab === 'intervention' ? 'Nothing needs your attention' : 'No jobs here yet'}
             body={tab === 'all' ? 'Switch automation on or use “Run now” to start a collection.' : undefined} />} />

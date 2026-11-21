@@ -83,8 +83,8 @@ export function Modal({ open, onClose, title, description, children, footer, siz
 }
 
 export function ConfirmDialog({ open, onClose, onConfirm, title, body, confirmLabel = 'Confirm', destructive,
-  loading }: { open: boolean; onClose: () => void; onConfirm: () => void; title: string; body: ReactNode;
-  confirmLabel?: string; destructive?: boolean; loading?: boolean }) {
+  loading, disabled }: { open: boolean; onClose: () => void; onConfirm: () => void; title: string; body: ReactNode;
+  confirmLabel?: string; destructive?: boolean; loading?: boolean; disabled?: boolean }) {
   return (
     <Modal open={open} onClose={onClose} size="sm" title={
       <span className="flex items-center gap-2">
@@ -92,7 +92,7 @@ export function ConfirmDialog({ open, onClose, onConfirm, title, body, confirmLa
       </span>}
       footer={<>
         <Button variant="outline" onClick={onClose}>Cancel</Button>
-        <Button variant={destructive ? 'danger' : 'primary'} loading={loading} onClick={onConfirm}>{confirmLabel}</Button>
+        <Button variant={destructive ? 'danger' : 'primary'} disabled={disabled} loading={loading} onClick={onConfirm}>{confirmLabel}</Button>
       </>}>
       <div className="text-sm text-muted leading-relaxed">{body}</div>
     </Modal>

@@ -79,6 +79,12 @@ def run_reconciliation(db: Session, *, tenant_id: uuid.UUID, account_id: uuid.UU
         book_query = book_query.where(BookEntry.id.in_(book_ids))
     else:
         book_query = book_query.where(BookEntry.source != "finzola")
+    consumed_elsewhere = select(ReconciliationMatch.book_entry_id).join(Transaction,
+        Transaction.id == ReconciliationMatch.transaction_id).where(
+        ReconciliationMatch.tenant_id == tenant_id, ReconciliationMatch.book_entry_id.is_not(None),
+        ReconciliationMatch.status.in_(("confirmed", "manual")),
+        or_(Transaction.booking_date < period_start, Transaction.booking_date > period_end))
+    book_query = book_query.where(BookEntry.id.not_in(consumed_elsewhere))
     books = db.scalars(book_query).all()
     # Book entries already matched to transactions outside this period are not available
     txn_ids = {t.id for t in txns}
@@ -122,6 +128,11 @@ def run_reconciliation(db: Session, *, tenant_id: uuid.UUID, account_id: uuid.UU
                                        severity=e.severity, transaction_id=e.bank_id, book_entry_id=e.book_id,
                                        amount=e.amount, message=e.message, details=e.details))
 
+    if not books and (statement is None or statement.arithmetic_valid is not True):
+        db.add(ReconciliationException(tenant_id=tenant_id, session_id=session.id,
+            exception_type="verification_missing", severity="warning", status="open",
+            message="No validated statement or cash-book was available. Import evidence and run again.", details={}))
+
     # workflow status columns (original values untouched)
     status_by_txn = {m.bank_id: ("matched" if m.status in ("confirmed", "manual") else "suggested")
                      for m in result.matches}
@@ -139,7 +150,7 @@ def run_reconciliation(db: Session, *, tenant_id: uuid.UUID, account_id: uuid.UU
     session.bank_transaction_count, session.book_entry_count = len(txns), len(books)
     session.matched_count, session.suggested_count = result.confirmed, result.suggested
     session.unmatched_bank_count, session.unmatched_book_count = len(result.unmatched_bank), len(result.unmatched_book)
-    session.exception_count = len(result.exceptions)
+    session.exception_count = len(result.exceptions) + int(not books and (statement is None or statement.arithmetic_valid is not True))
     session.opening_balance = statement.opening_balance if statement else None
     session.closing_balance = statement.closing_balance if statement else None
     session.expected_closing_balance, session.balance_difference = result.expected_closing, result.balance_difference
@@ -147,7 +158,7 @@ def run_reconciliation(db: Session, *, tenant_id: uuid.UUID, account_id: uuid.UU
     session.match_rate = (Decimal(result.confirmed) / Decimal(denom)).quantize(Decimal("0.0001")) if denom else None
     critical = result.has_critical
     open_items = result.suggested + len(result.unmatched_bank) + len(result.unmatched_book)
-    session.status = "balanced" if not critical and open_items == 0 and not any(
+    session.status = "balanced" if (books or (statement and statement.arithmetic_valid is True)) and not critical and open_items == 0 and not any(
         e.severity == "warning" for e in result.exceptions) else "completed_with_exceptions"
     session.completed_at = datetime.now(UTC)
     session.summary = {"has_book_side": bool(books), "has_statement": statement is not None,
@@ -170,6 +181,24 @@ def run_reconciliation(db: Session, *, tenant_id: uuid.UUID, account_id: uuid.UU
     return session
 
 
+def refresh_review(db, session):
+    """Keep decision counters current without changing source amounts or run evidence."""
+    db.flush()
+    matches = db.scalars(select(ReconciliationMatch).where(ReconciliationMatch.session_id == session.id)).all()
+    exceptions = db.scalars(select(ReconciliationException).where(ReconciliationException.session_id == session.id)).all()
+    session.matched_count = sum(m.status in ("confirmed", "manual") for m in matches)
+    session.suggested_count = sum(m.status == "suggested" for m in matches)
+    session.unmatched_bank_count = sum(e.status == "open" and e.exception_type == "unmatched_bank" for e in exceptions)
+    session.unmatched_book_count = sum(e.status == "open" and e.exception_type == "unmatched_book" for e in exceptions)
+    session.exception_count = sum(e.status == "open" for e in exceptions)
+    session.match_rate = (Decimal(session.matched_count) / Decimal(session.bank_transaction_count)).quantize(
+        Decimal("0.0001")) if session.book_entry_count and session.bank_transaction_count else None
+    verified = session.summary.get("has_book_side") or (session.summary.get("has_statement")
+        and session.balance_difference is not None)
+    session.status = "balanced" if verified and not session.exception_count and not session.suggested_count \
+        and not session.balance_difference else "completed_with_exceptions"
+
+
 # ---- manual decisions (auditable, never destructive) -----------------------------
 def decide_match(db: Session, *, tenant_id: uuid.UUID, match_id: uuid.UUID, decision: str, user_id: uuid.UUID,
                  note: str | None) -> ReconciliationMatch:
@@ -179,8 +208,15 @@ def decide_match(db: Session, *, tenant_id: uuid.UUID, match_id: uuid.UUID, deci
         raise NotFound("Match not found")
     if decision not in ("confirm", "reject"):
         raise ValidationFailed("Decision must be 'confirm' or 'reject'")
-    if m.status in ("rejected",) or (m.decided_at and m.status == "manual"):
+    if m.status != "suggested":
         raise Conflict("This match has already been decided")
+    session = db.scalar(select(ReconciliationSession).where(ReconciliationSession.id == m.session_id).with_for_update())
+    if decision == "confirm":
+        occupied = db.scalar(select(ReconciliationMatch.id).where(ReconciliationMatch.session_id == m.session_id,
+            ReconciliationMatch.id != m.id, ReconciliationMatch.status.in_(("confirmed", "manual")),
+            (ReconciliationMatch.transaction_id == m.transaction_id) | (ReconciliationMatch.book_entry_id == m.book_entry_id)))
+        if occupied:
+            raise Conflict("One of these entries is already matched")
     before = {"status": m.status}
     m.status = "manual" if decision == "confirm" else "rejected"
     m.decided_by, m.decided_at, m.decision_note = user_id, datetime.now(UTC), note
@@ -194,19 +230,43 @@ def decide_match(db: Session, *, tenant_id: uuid.UUID, match_id: uuid.UUID, deci
     audit(db, action=f"reconciliation.match.{decision}", tenant_id=tenant_id, actor_user_id=user_id,
           entity_type="reconciliation_match", entity_id=m.id, before=before,
           after={"status": m.status, "note": note})
+    if decision == "reject":
+        for kind, tx, book in (("unmatched_bank", m.transaction_id, None), ("unmatched_book", None, m.book_entry_id)):
+            if (tx or book) and not db.scalar(select(ReconciliationException.id).where(
+                    ReconciliationException.session_id == m.session_id, ReconciliationException.exception_type == kind,
+                    ReconciliationException.status == "open",
+                    ReconciliationException.transaction_id == tx, ReconciliationException.book_entry_id == book)):
+                db.add(ReconciliationException(tenant_id=tenant_id, session_id=m.session_id, exception_type=kind,
+                    severity="warning", transaction_id=tx, book_entry_id=book, status="open",
+                    message="Suggested match rejected; review this unmatched entry.", details={}))
+    refresh_review(db, session)
     return m
 
 
 def manual_match(db: Session, *, tenant_id: uuid.UUID, session_id: uuid.UUID, transaction_id: uuid.UUID,
                  book_entry_id: uuid.UUID, user_id: uuid.UUID, note: str | None) -> ReconciliationMatch:
     s = db.scalar(select(ReconciliationSession).where(ReconciliationSession.id == session_id,
-                                                      ReconciliationSession.tenant_id == tenant_id))
+                                                      ReconciliationSession.tenant_id == tenant_id).with_for_update())
     t = db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.tenant_id == tenant_id))
-    b = db.scalar(select(BookEntry).where(BookEntry.id == book_entry_id, BookEntry.tenant_id == tenant_id))
+    b = db.scalar(select(BookEntry).where(BookEntry.id == book_entry_id, BookEntry.tenant_id == tenant_id,
+        BookEntry.deleted_at.is_(None)))
     if not (s and t and b):
         raise NotFound("Session, transaction or book entry not found")
     if t.account_id != s.account_id or b.account_id != s.account_id:
         raise ValidationFailed("Transaction and book entry must belong to the session's account")
+    if t.currency != b.currency:
+        raise ValidationFailed("Entries must use the same currency")
+    if not s.period_start <= t.booking_date <= s.period_end:
+        raise ValidationFailed("Bank transaction is outside this run's period")
+    pad = timedelta(days=int(s.rules.get("date_tolerance_days", 3)))
+    if not s.period_start-pad <= b.entry_date <= s.period_end+pad:
+        raise ValidationFailed("Cash-book entry is outside this run's date window")
+    if t.amount != b.amount and (not note or len(note.strip()) < 3):
+        raise ValidationFailed("A reason is required when manually matching different amounts")
+    if db.scalar(select(ReconciliationMatch.id).where(ReconciliationMatch.session_id == s.id,
+            ReconciliationMatch.status.in_(("confirmed", "manual", "suggested")),
+            (ReconciliationMatch.transaction_id == t.id) | (ReconciliationMatch.book_entry_id == b.id))):
+        raise Conflict("An entry already has an active match in this run; reject its suggestion first")
     m = ReconciliationMatch(tenant_id=tenant_id, session_id=s.id, transaction_id=t.id, book_entry_id=b.id,
                             match_type="manual", status="manual", score=Decimal("1"),
                             amount_difference=t.amount - b.amount,
@@ -218,13 +278,21 @@ def manual_match(db: Session, *, tenant_id: uuid.UUID, session_id: uuid.UUID, tr
     b.reconciliation_status = "manual"
     for exc in db.scalars(select(ReconciliationException).where(
             ReconciliationException.session_id == s.id, ReconciliationException.status == "open",
+            ReconciliationException.exception_type.in_(("unmatched_bank", "unmatched_book")),
             (ReconciliationException.transaction_id == t.id) | (ReconciliationException.book_entry_id == b.id))):
         exc.status, exc.resolved_by, exc.resolved_at = "resolved", user_id, datetime.now(UTC)
         exc.resolution_note = f"Resolved by manual match {m.id}"
+    if t.amount != b.amount and not db.scalar(select(ReconciliationException.id).where(
+            ReconciliationException.session_id == s.id, ReconciliationException.exception_type == "amount_mismatch",
+            ReconciliationException.transaction_id == t.id, ReconciliationException.status == "open")):
+        db.add(ReconciliationException(tenant_id=tenant_id, session_id=s.id, exception_type="amount_mismatch",
+            severity="warning", transaction_id=t.id, book_entry_id=b.id, amount=t.amount-b.amount,
+            status="open", message="Manual match pairs different amounts; investigate the difference.", details={}))
     db.flush()
     audit(db, action="reconciliation.match.manual", tenant_id=tenant_id, actor_user_id=user_id,
           entity_type="reconciliation_match", entity_id=m.id,
           after={"transaction": str(t.id), "book_entry": str(b.id), "note": note})
+    refresh_review(db, s)
     return m
 
 
@@ -238,9 +306,11 @@ def resolve_exception(db: Session, *, tenant_id: uuid.UUID, exception_id: uuid.U
         raise ValidationFailed("Invalid status")
     if not note or len(note.strip()) < 3:
         raise ValidationFailed("A resolution note is required")
+    session = db.scalar(select(ReconciliationSession).where(ReconciliationSession.id == e.session_id).with_for_update())
     before = {"status": e.status}
     e.status, e.resolution_note = status, note.strip()
     e.resolved_by, e.resolved_at = (user_id, datetime.now(UTC)) if status != "open" else (None, None)
     audit(db, action="reconciliation.exception.update", tenant_id=tenant_id, actor_user_id=user_id,
           entity_type="reconciliation_exception", entity_id=e.id, before=before, after={"status": status, "note": note})
+    refresh_review(db, session)
     return e

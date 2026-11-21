@@ -12,6 +12,7 @@ from app.core.errors import NotFound
 from app.models.banking import BankAccount
 from app.models.reconciliation import ReconciliationException, ReconciliationMatch, ReconciliationSession
 from app.models.system import SystemSetting
+from app.models.statements import Statement
 from app.models.transactions import BookEntry, Transaction
 from app.reconciliation import service as svc
 from app.schemas.requests import ExceptionUpdate, ManualMatchRequest, MatchDecision, ReconcileRequest, ReconRules
@@ -62,6 +63,13 @@ def session_detail(session_id: uuid.UUID, db: DB, p: Principal = require("reconc
     out = S.recon_session(s, acc.nickname if acc else None)
     out["currency"] = acc.currency if acc else None
     out["is_demo"] = acc.is_demo if acc else False
+    source = db.scalar(select(Statement).where(Statement.tenant_id == p.tenant_id,
+        Statement.account_id == s.account_id, Statement.deleted_at.is_(None),
+        Statement.period_start <= s.period_end, Statement.period_end >= s.period_start,
+        Statement.processing_status.in_(("processed", "processed_with_warnings")),
+        Statement.arithmetic_valid.is_(True), Statement.duplicate_of_id.is_(None))
+        .order_by(Statement.created_at.desc()).limit(1))
+    out["available_statement_id"] = str(source.id) if source else None
     out["matches"] = [S.recon_match(m, txns.get(m.transaction_id), bes.get(m.book_entry_id)) for m in matches]
     out["exceptions"] = [{**S.recon_exception(e),
                           "transaction": S.transaction(txns[e.transaction_id]) if e.transaction_id in txns else None,

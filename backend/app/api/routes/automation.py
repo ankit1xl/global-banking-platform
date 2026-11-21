@@ -93,10 +93,12 @@ def retry_failed(db: DB, p: Principal = require("automation:manage")) -> dict:
 
 
 @router.get("/jobs")
-def list_jobs(db: DB, p: Principal = require("automation:read"), status: str | None = None,
+def list_jobs(db: DB, p: Principal = require("automation:read"), archived: bool = False, status: str | None = None,
               job_type: str | None = None, account_id: uuid.UUID | None = None, run_id: uuid.UUID | None = None,
               page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200)) -> dict:
     q = select(AutomationJob).where(AutomationJob.tenant_id == p.tenant_id)
+    from app.services.list_archive import scope
+    q=scope(q,AutomationJob,"jobs",p.tenant_id,archived)
     if status:
         q = q.where(AutomationJob.status.in_(status.split(",")))
     if job_type:

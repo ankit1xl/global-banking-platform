@@ -2,16 +2,17 @@ import { useQuery } from '@tanstack/react-query';
 import { Building2, Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Button, Card, CardHeader, DemoBadge, Field, Input } from '@/components/ui/primitives';
+import { Badge, Button, Card, CardHeader, DemoBadge, Field, Input, Select } from '@/components/ui/primitives';
+import { TableExport, useTableSelection } from '@/components/ui/TableExport';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { Modal } from '@/components/ui/Modal';
-import { Notice, PageHeader } from '@/components/ui/layout';
+import { Notice, PageHeader, StatCard } from '@/components/ui/layout';
 import { EmptyState } from '@/components/ui/States';
 import { Money } from '@/components/Money';
 import { errorText, useAction } from '@/hooks/useMutationToast';
 import { balancesApi, type AccountBalances } from '@/services/api';
 import { useAuth } from '@/stores/auth';
-import { date, dateTime, isoDate, relative } from '@/utils/format';
+import { date, dateTime, isoDate } from '@/utils/format';
 import { BALANCE_LABELS } from '@/utils/status';
 
 const TYPES = ['available', 'ledger', 'current', 'statement_closing', 'statement_opening'] as const;
@@ -22,7 +23,9 @@ function Cell({ row, type }: { row: AccountBalances; type: string }) {
   return (
     <div className="text-right">
       <Money value={b.amount} currency={b.currency} className="font-medium text-ink" />
-      <div className="text-[11px] text-muted" title={dateTime(b.as_of)}>{type.startsWith('statement') ? date(b.as_of) : relative(b.as_of)} · {b.source}</div>
+      <div className="text-[11px] text-muted" title={dateTime(b.as_of)}>{dateTime(b.as_of)} · {b.source}</div>
+      <div className="text-[10px] text-muted">{(b.verification_status??'unverified').replaceAll('_',' ')}</div>
+      {b.source==='statement'&&b.source_ref&&<Link className="link text-xs" to={`/statements/${b.source_ref}`}>Source statement</Link>}
     </div>
   );
 }
@@ -49,14 +52,24 @@ function AddRate({ open, onClose }: { open: boolean; onClose: () => void }) {
 
 export default function Balances() {
   const can = useAuth((s) => s.can);
+  const [account,setAccount]=useState('');
+  const [includeDemo,setIncludeDemo]=useState(false);
+  const [archived,setArchived]=useState(false);
   const [rateModal, setRateModal] = useState(false);
-  const list = useQuery({ queryKey: ['balances'], queryFn: balancesApi.latest, refetchInterval: 60_000 });
+  const list = useQuery({ queryKey: ['balances',includeDemo,archived], queryFn: () => balancesApi.latest(includeDemo,archived), refetchInterval: 60_000 });
   const rates = useQuery({ queryKey: ['rates'], queryFn: balancesApi.rates });
 
+  const rows=list.data?.filter(r=>!account||r.account_id===account);
+  const tableRows=rows?.map(r=>({...r,id:r.account_id}));
+  const selection=useTableSelection(JSON.stringify([account,includeDemo,archived]),tableRows);
+  const selectedBalance=(r:AccountBalances)=>Object.values(r.balances).find(b=>b?.id===r.monitoring?.selected_balance_id);
+  const stale=rows?.filter(r=>{const b=selectedBalance(r);return b&&Date.now()-new Date(b.as_of).getTime()>86400000;}).length??0;
   const cols: Column<AccountBalances>[] = [
     { key: 'acc', header: 'Account', mobile: 'title', cell: (r) => <div className="min-w-0"><div className="flex items-center gap-2">
       <Link to={`/accounts/${r.account_id}`} className="font-medium text-ink hover:underline truncate">{r.account_name}</Link><DemoBadge show={r.is_demo} /></div>
       <div className="text-[12px] text-muted">{r.institution} · {r.currency}</div></div> },
+    {key:'target',header:'Minimum target',cell:r=><Money value={r.monitoring?.target} currency={r.currency} />},
+    {key:'comparison',header:'Target check',cell:r=><div><Badge tone={r.monitoring?.below_target===true?'warning':r.monitoring?.below_target===false?'success':'neutral'}>{r.monitoring?.below_target===true?'Below target':r.monitoring?.below_target===false?'Target met':r.monitoring?.target?'Verified balance needed':'Set a target'}</Badge>{selectedBalance(r)&&<p className="mt-1 text-xs text-muted">{selectedBalance(r)!.balance_type.replaceAll('_',' ')} - {dateTime(selectedBalance(r)!.as_of)}</p>}<Link className="link block mt-1 text-xs" to={`/accounts/${r.account_id}#smtp`}>Target &amp; email setup</Link></div>},
     ...TYPES.map((t) => ({ key: t, header: BALANCE_LABELS[t], align: 'right' as const, cell: (r: AccountBalances) => <Cell row={r} type={t} /> })),
   ];
 
@@ -64,9 +77,13 @@ export default function Balances() {
     <>
       <PageHeader eyebrow="Monitoring" title="Balance monitoring"
         subtitle="Available, ledger and provider-current balances are shown separately from statement balances. A statement closing balance is historical — never a live balance." />
+      <Card className="mb-4"><div className="grid sm:grid-cols-3 gap-4 text-sm"><div><strong>1. Capture</strong><p className="text-muted mt-1">A bank-page check or parsed statement records a dated balance. The balance type and source remain separate.</p></div><div><strong>2. Compare</strong><p className="text-muted mt-1">The latest verified eligible snapshot is compared with that account's minimum target, in its original currency.</p></div><div><strong>3. Deliver</strong><p className="text-muted mt-1">If email is enabled, a real balance report is queued to the account's recipients. <Link className="link" to="/audit-logs#mail-activity">Check setup and delivery history</Link>.</p></div></div></Card>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-4"><StatCard label="Accounts in view" value={rows?.length??'...'} /><StatCard label="Below target" value={rows?.filter(r=>r.monitoring?.below_target===true).length??'...'} tone="amber" /><StatCard label="Targets not set" value={rows?.filter(r=>r.monitoring?.target==null).length??'...'} tone="accent" /><StatCard label="Checks older than 24 hours" value={stale} sub="Historical, not a fresh bank reading" tone="slate" /></div>
       <Notice tone="info">Balances stay in their original currency here. Consolidated totals on the dashboard use the dated exchange rates listed below; currencies without a rate are excluded, not guessed.</Notice>
       <Card className="mt-4" padded={false}>
-        <DataTable columns={cols} rows={list.data} rowKey={(r) => r.account_id} loading={list.isLoading} error={list.error}
+        <div className="p-4 flex flex-wrap gap-3"><label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={includeDemo} onChange={e=>{setIncludeDemo(e.target.checked);setAccount('');}} />Include demo accounts</label><Select className="w-full sm:w-72" aria-label="Balance account" value={account} onChange={e=>setAccount(e.target.value)}><option value="">All accounts</option>{list.data?.map(r=><option key={r.account_id} value={r.account_id}>{r.account_name}</option>)}</Select></div>
+        <TableExport archived={archived} onArchiveViewChange={v=>{setArchived(v);setAccount('');}} resource="balances" filters={{account_id:account,include_demo:includeDemo,archived}} total={rows?.length??0} selection={selection} />
+        <DataTable selectable selected={selection.tableSelected} onSelect={selection.onSelect} columns={cols} rows={rows} rowKey={(r) => r.account_id} loading={list.isLoading} error={list.error}
           empty={<EmptyState icon={<Building2 className="h-6 w-6" />} title="No balances yet" body="Balances appear after a provider sync or statement import." />} />
       </Card>
       <Card className="mt-4" padded={false}>

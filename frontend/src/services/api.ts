@@ -114,10 +114,11 @@ export const accountsApi = {
 export interface AccountBalances {
   account_id: string; account_name: string; currency: string; institution: string; is_demo: boolean;
   balances: Partial<Record<string, Balance>>;
+  monitoring?: {target:string|null;selected_balance_id:string|null;below_target:boolean|null};
 }
 
 export const balancesApi = {
-  latest: () => request<AccountBalances[]>('/balances'),
+  latest: (includeDemo = true, archived = false) => request<AccountBalances[]>('/balances', {query:{include_demo:includeDemo,archived}}),
   history: (id: string, q: Q = {}) => request<Balance[]>(`/balances/${id}/history`, { query: q }),
   rates: () => request<{ id: string; base_currency: string; quote_currency: string; rate: string; rate_date: string;
     source: string }[]>('/balances/exchange-rates'),
@@ -195,15 +196,15 @@ export const automationApi = {
 };
 
 export const analyticsApi = {
-  summary: () => request<Summary>('/analytics/summary'),
-  balanceHistory: (days = 90) => request<Series<{ date: string; balance: number }>>('/analytics/balance-history', { query: { days } }),
-  cashFlow: (days = 30) =>
-    request<Series<{ date: string; inflow: number; outflow: number; net: number }>>('/analytics/cash-flow', { query: { days } }),
-  monthly: (months = 12) =>
-    request<Series<{ month: string; credits: number; debits: number; count: number }>>('/analytics/monthly', { query: { months } }),
-  distributions: () => request<Distributions>('/analytics/distributions'),
-  reconPerformance: (weeks = 12) => request<Series<{ week: string; sessions: number; matched: number; bank: number;
-    exceptions: number; match_rate: number | null }>>('/analytics/reconciliation-performance', { query: { weeks } }),
+  summary: (currency?: string, includeDemo = true) => request<Summary>('/analytics/summary', {query:{currency,include_demo:includeDemo}}),
+  balanceHistory: (days = 90, currency?: string, includeDemo = true) => request<Series<{ date: string; balance: number }>>('/analytics/balance-history', { query: { days, currency,include_demo:includeDemo } }),
+  cashFlow: (days = 30, currency?: string, includeDemo = true) =>
+    request<Series<{ date: string; inflow: number; outflow: number; net: number }>>('/analytics/cash-flow', { query: { days, currency,include_demo:includeDemo } }),
+  monthly: (months = 12, currency?: string, includeDemo = true) =>
+    request<Series<{ month: string; credits: number; debits: number; count: number }>>('/analytics/monthly', { query: { months, currency,include_demo:includeDemo } }),
+  distributions: (currency?: string, includeDemo = true) => request<Distributions>('/analytics/distributions', {query:{currency,include_demo:includeDemo}}),
+  reconPerformance: (weeks = 12, includeDemo = true) => request<Series<{ week: string; sessions: number; matched: number; bank: number;
+    exceptions: number; match_rate: number | null }>>('/analytics/reconciliation-performance', { query: { weeks,include_demo:includeDemo } }),
 };
 
 export const reportsApi = {

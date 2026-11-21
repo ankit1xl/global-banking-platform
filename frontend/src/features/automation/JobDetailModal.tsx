@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { KeyRound, RotateCcw, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { Button, Field, Input, StatusBadge } from '@/components/ui/primitives';
 import { Modal } from '@/components/ui/Modal';
@@ -66,6 +67,7 @@ export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClo
             { label: 'Error code', value: j.error_code ?? '—' },
           ]} />
           {j.error_message && j.status !== 'awaiting_user' && <Notice tone={j.status === 'failed' ? 'danger' : 'warning'} title="Error details">{j.error_message}</Notice>}
+          {j.account_id&&<div className="flex flex-wrap gap-3 text-sm"><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#bank-check`}>Account screenshot &amp; balance</Link><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#smtp`}>SMTP settings &amp; recipients</Link><Link className="link" onClick={onClose} to="/audit-logs#mail-activity">Email delivery status</Link></div>}
           {Object.keys(j.result ?? {}).length > 0 && (
             <div><p className="label">Result</p>
               <div className="flex flex-wrap gap-2">{Object.entries(j.result).map(([k, v]) => (

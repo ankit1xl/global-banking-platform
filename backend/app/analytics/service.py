@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.balances.service import convert, latest_balances
@@ -68,14 +68,17 @@ def _automation_counts(db: Session, tenant_id: uuid.UUID, accounts: list[BankAcc
     return counts
 
 
-def summary(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
+def summary(db: Session, tenant_id: uuid.UUID, currency: str | None = None, include_demo: bool = True) -> dict[str, Any]:
     org = _org(db, tenant_id)
-    fx = Fx(db, tenant_id, org.reporting_currency)
+    reporting = currency or org.reporting_currency
+    fx = Fx(db, tenant_id, reporting)
     accounts = list(db.scalars(select(BankAccount).where(BankAccount.tenant_id == tenant_id,
-                                                         BankAccount.deleted_at.is_(None))))
+                                                         BankAccount.deleted_at.is_(None), BankAccount.is_demo.is_(False) if not include_demo else True)))
     acc_ids = [a.id for a in accounts]
     conns = list(db.scalars(select(BankConnection).where(BankConnection.tenant_id == tenant_id,
                                                          BankConnection.deleted_at.is_(None))))
+    if not include_demo:
+        conns = [c for c in conns if c.id in {a.connection_id for a in accounts}]
     active_conns = [c for c in conns if c.status == "active"]
     failed_conns = [c for c in conns if c.status in ("error", "requires_auth", "consent_expired")]
 
@@ -87,15 +90,16 @@ def summary(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
         per_ccy: dict[str, Decimal] = defaultdict(Decimal)
         for b in items:
             per_ccy[b.currency] += b.amount
-        converted, unconverted = Decimal(0), []
+        converted, unconverted, converted_count = Decimal(0), [], 0
         for c, amt in per_ccy.items():
             v = fx.to_reporting(amt, c)
             if v is None:
                 unconverted.append(c)
             else:
                 converted += v
+                converted_count += 1
         by_type[t] = {"accounts": len(items), "by_currency": {c: _f(v) for c, v in per_ccy.items()},
-                      "total_reporting": _f(converted) if items else None, "unconverted_currencies": unconverted,
+                      "total_reporting": _f(converted) if converted_count else None, "unconverted_currencies": unconverted,
                       "oldest_as_of": min((b.as_of for b in items), default=None)}
     # reported = best available per account
     best: dict[uuid.UUID, Any] = {}
@@ -104,18 +108,19 @@ def summary(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
         if b.balance_type in pref and (b.account_id not in best or pref.index(b.balance_type) <
                                        pref.index(best[b.account_id].balance_type)):
             best[b.account_id] = b
-    rep_total, rep_unconv = Decimal(0), set()
+    rep_total, rep_unconv, rep_converted = Decimal(0), set(), 0
     for b in best.values():
         v = fx.to_reporting(b.amount, b.currency)
         if v is None:
             rep_unconv.add(b.currency)
         else:
             rep_total += v
+            rep_converted += 1
 
     since = datetime.now(UTC).date() - timedelta(days=30)
     flows = db.execute(select(Transaction.currency, func.sum(Transaction.credit), func.sum(Transaction.debit),
                               func.count(Transaction.id))
-                       .where(Transaction.tenant_id == tenant_id, Transaction.booking_date >= since)
+                       .where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True, Transaction.booking_date >= since)
                        .group_by(Transaction.currency)).all()
     cr = dr = Decimal(0)
     flow_unconv = []
@@ -126,33 +131,33 @@ def summary(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
             continue
         cr, dr = cr + vc, dr + vd
     today = datetime.now(UTC).date()
-    today_count = db.scalar(select(func.count(Transaction.id)).where(Transaction.tenant_id == tenant_id,
+    today_count = db.scalar(select(func.count(Transaction.id)).where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True,
                                                                      Transaction.booking_date == today)) or 0
-    last_day = db.scalar(select(func.max(Transaction.booking_date)).where(Transaction.tenant_id == tenant_id))
-    last_day_count = db.scalar(select(func.count(Transaction.id)).where(Transaction.tenant_id == tenant_id,
+    last_day = db.scalar(select(func.max(Transaction.booking_date)).where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True))
+    last_day_count = db.scalar(select(func.count(Transaction.id)).where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True,
                                                                         Transaction.booking_date == last_day)) \
         if last_day else 0
 
     recon = dict(db.execute(select(Transaction.reconciliation_status, func.count())
-                            .where(Transaction.tenant_id == tenant_id).group_by(Transaction.reconciliation_status)).all())
+                            .where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True).group_by(Transaction.reconciliation_status)).all())
     s = db.scalar(select(AutomationSettings).where(AutomationSettings.tenant_id == tenant_id))
     jobs24 = dict(db.execute(select(AutomationJob.status, func.count()).where(
         AutomationJob.tenant_id == tenant_id, AutomationJob.created_at >= datetime.now(UTC) - timedelta(hours=24))
         .group_by(AutomationJob.status)).all())
     pending_st = db.scalar(select(func.count(Statement.id)).where(
-        Statement.tenant_id == tenant_id, Statement.deleted_at.is_(None),
+        Statement.tenant_id == tenant_id, Statement.deleted_at.is_(None), Statement.is_demo.is_(False) if not include_demo else True,
         Statement.processing_status.in_(("pending", "processing", "needs_review", "needs_ocr")))) or 0
-    last_recon = db.scalars(select(ReconciliationSession).where(ReconciliationSession.tenant_id == tenant_id)
+    last_recon = db.scalars(select(ReconciliationSession).where(ReconciliationSession.tenant_id == tenant_id, ReconciliationSession.account_id.in_(acc_ids) if not include_demo else True)
                             .order_by(ReconciliationSession.created_at.desc()).limit(50)).all()
 
     return {
-        "reporting_currency": org.reporting_currency,
+        "reporting_currency": reporting,
         "demo_accounts": sum(1 for a in accounts if a.is_demo),
         "live_accounts": sum(1 for a in accounts if not a.is_demo),
         "connected_banks": len({c.institution_id for c in active_conns}),
         "total_accounts": len(accounts),
         "balances": by_type,
-        "reported_balance": {"total_reporting": _f(rep_total) if best else None, "accounts": len(best),
+        "reported_balance": {"total_reporting": _f(rep_total) if rep_converted else None, "accounts": len(best),
                              "unconverted_currencies": sorted(rep_unconv)},
         "credits_30d": _f(cr), "debits_30d": _f(dr), "flows_unconverted_currencies": flow_unconv,
         "transactions_30d": sum(n for *_, n in flows),
@@ -173,14 +178,15 @@ def summary(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
-def balance_history(db: Session, tenant_id: uuid.UUID, days: int = 90) -> dict[str, Any]:
+def balance_history(db: Session, tenant_id: uuid.UUID, days: int = 90, currency: str | None = None, include_demo: bool = True) -> dict[str, Any]:
     org = _org(db, tenant_id)
-    fx = Fx(db, tenant_id, org.reporting_currency)
+    reporting = currency or org.reporting_currency
+    fx = Fx(db, tenant_id, reporting)
     start = datetime.now(UTC).date() - timedelta(days=days)
     accounts = {a.id: a for a in db.scalars(select(BankAccount).where(BankAccount.tenant_id == tenant_id,
-                                                                      BankAccount.deleted_at.is_(None)))}
+                                                                      BankAccount.deleted_at.is_(None), BankAccount.is_demo.is_(False) if not include_demo else True))}
     rows = db.execute(select(Transaction.account_id, Transaction.booking_date, Transaction.running_balance)
-                      .where(Transaction.tenant_id == tenant_id, Transaction.running_balance.is_not(None),
+                      .where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True, Transaction.running_balance.is_not(None),
                              Transaction.booking_date >= start - timedelta(days=31))
                       .order_by(Transaction.account_id, Transaction.booking_date, Transaction.line_number.nulls_last(),
                                 Transaction.created_at)).all()
@@ -199,25 +205,27 @@ def balance_history(db: Session, tenant_id: uuid.UUID, days: int = 90) -> dict[s
         for acc, days_map in eod.items():
             if d in days_map:
                 current[acc] = days_map[d]
-        total = Decimal(0)
+        total, converted_count = Decimal(0), 0
         for acc, v in current.items():
             conv = fx.to_reporting(v, accounts[acc].currency) if acc in accounts else None
             if conv is not None:
                 total += conv
+                converted_count += 1
         # no data yet → a gap, never a fabricated zero balance
-        series.append({"date": d.isoformat(), "balance": _f(total) if current else None})
+        series.append({"date": d.isoformat(), "balance": _f(total) if converted_count else None})
         d += timedelta(days=1)
-    return {"reporting_currency": org.reporting_currency, "series": series, "fx_missing": fx.missing(),
-            "basis": "End-of-day running balances from transactions, converted at the latest available rate"}
+    return {"reporting_currency": reporting, "series": series, "fx_missing": fx.missing(),
+            "basis": "Historical end-of-day transaction balances, carried forward until the next recorded row; converted at the latest recorded rate. Not a live bank balance."}
 
 
-def cash_flow(db: Session, tenant_id: uuid.UUID, days: int = 30) -> dict[str, Any]:
+def cash_flow(db: Session, tenant_id: uuid.UUID, days: int = 30, currency: str | None = None, include_demo: bool = True) -> dict[str, Any]:
     org = _org(db, tenant_id)
-    fx = Fx(db, tenant_id, org.reporting_currency)
+    reporting = currency or org.reporting_currency
+    fx = Fx(db, tenant_id, reporting)
     start = datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = db.execute(select(Transaction.booking_date, Transaction.currency, func.sum(Transaction.credit),
                              func.sum(Transaction.debit))
-                      .where(Transaction.tenant_id == tenant_id, Transaction.booking_date >= start)
+                      .where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True, Transaction.booking_date >= start)
                       .group_by(Transaction.booking_date, Transaction.currency)).all()
     agg: dict[date, list[Decimal]] = defaultdict(lambda: [Decimal(0), Decimal(0)])
     for d, ccy, c, dr in rows:
@@ -231,12 +239,13 @@ def cash_flow(db: Session, tenant_id: uuid.UUID, days: int = 30) -> dict[str, An
         inflow, outflow = agg.get(d, [Decimal(0), Decimal(0)])
         out.append({"date": d.isoformat(), "inflow": _f(inflow), "outflow": _f(outflow), "net": _f(inflow - outflow)})
         d += timedelta(days=1)
-    return {"reporting_currency": org.reporting_currency, "series": out, "fx_missing": fx.missing()}
+    return {"reporting_currency": reporting, "series": out, "fx_missing": fx.missing()}
 
 
-def monthly_activity(db: Session, tenant_id: uuid.UUID, months: int = 12) -> dict[str, Any]:
+def monthly_activity(db: Session, tenant_id: uuid.UUID, months: int = 12, currency: str | None = None, include_demo: bool = True) -> dict[str, Any]:
     org = _org(db, tenant_id)
-    fx = Fx(db, tenant_id, org.reporting_currency)
+    reporting = currency or org.reporting_currency
+    fx = Fx(db, tenant_id, reporting)
     today = datetime.now(UTC).date()
     y, m = today.year, today.month - (months - 1)
     while m <= 0:
@@ -244,7 +253,7 @@ def monthly_activity(db: Session, tenant_id: uuid.UUID, months: int = 12) -> dic
     first = date(y, m, 1)
     month = func.date_trunc("month", Transaction.booking_date)
     rows = db.execute(select(month, Transaction.currency, func.sum(Transaction.credit), func.sum(Transaction.debit),
-                             func.count()).where(Transaction.tenant_id == tenant_id, Transaction.booking_date >= first)
+                             func.count()).where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True, Transaction.booking_date >= first)
                       .group_by(month, Transaction.currency).order_by(month)).all()
     agg: dict[str, dict[str, Any]] = {}
     for m, ccy, c, d, n in rows:
@@ -255,16 +264,17 @@ def monthly_activity(db: Session, tenant_id: uuid.UUID, months: int = 12) -> dic
             e["credits"] += vc
             e["debits"] += vd
         e["count"] += n
-    return {"reporting_currency": org.reporting_currency,
+    return {"reporting_currency": reporting,
             "series": [{**v, "credits": _f(v["credits"]), "debits": _f(v["debits"])} for v in agg.values()],
             "fx_missing": fx.missing()}
 
 
-def distributions(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
+def distributions(db: Session, tenant_id: uuid.UUID, currency: str | None = None, include_demo: bool = True) -> dict[str, Any]:
     org = _org(db, tenant_id)
-    fx = Fx(db, tenant_id, org.reporting_currency)
+    reporting = currency or org.reporting_currency
+    fx = Fx(db, tenant_id, reporting)
     accounts = {a.id: a for a in db.scalars(select(BankAccount).where(BankAccount.tenant_id == tenant_id,
-                                                                      BankAccount.deleted_at.is_(None)))}
+                                                                      BankAccount.deleted_at.is_(None), BankAccount.is_demo.is_(False) if not include_demo else True))}
     pref = ["available", "current", "ledger", "statement_closing"]
     best: dict[uuid.UUID, Any] = {}
     for b in latest_balances(db, tenant_id, list(accounts)) if accounts else []:
@@ -287,7 +297,7 @@ def distributions(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
                              func.coalesce(TransactionCategory.colour, "#94A3B8"), Transaction.currency,
                              func.sum(Transaction.debit), func.sum(Transaction.credit))
                       .outerjoin(TransactionCategory, TransactionCategory.id == Transaction.category_id)
-                      .where(Transaction.tenant_id == tenant_id, Transaction.booking_date >= since)
+                      .where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True, Transaction.booking_date >= since)
                       .group_by(TransactionCategory.name, TransactionCategory.colour, Transaction.currency)).all()
     cat_agg: dict[str, dict[str, Any]] = {}
     for name, colour, ccy, d, c in cats:
@@ -296,7 +306,7 @@ def distributions(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
         e["debits"] += vd or 0
         e["credits"] += vc or 0
     return {
-        "reporting_currency": org.reporting_currency,
+        "reporting_currency": reporting,
         "banks": [{"name": k, "value": _f(v)} for k, v in sorted(banks.items(), key=lambda x: -x[1])],
         "currencies": [{"currency": k, "original": _f(v["original"]),
                         "converted": _f(v["converted"]) if fx.rate(k)[0] is not None else None}
@@ -307,13 +317,13 @@ def distributions(db: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
-def reconciliation_performance(db: Session, tenant_id: uuid.UUID, weeks: int = 12) -> dict[str, Any]:
+def reconciliation_performance(db: Session, tenant_id: uuid.UUID, weeks: int = 12, include_demo: bool = True) -> dict[str, Any]:
     since = datetime.now(UTC) - timedelta(weeks=weeks)
     wk = func.date_trunc("week", ReconciliationSession.created_at)
-    rows = db.execute(select(wk, func.count(), func.sum(ReconciliationSession.matched_count),
-                             func.sum(ReconciliationSession.bank_transaction_count),
+    rows = db.execute(select(wk, func.count(), func.sum(case((ReconciliationSession.summary["has_book_side"].astext == "true", ReconciliationSession.matched_count), else_=0)),
+                             func.sum(case((ReconciliationSession.summary["has_book_side"].astext == "true", ReconciliationSession.bank_transaction_count), else_=0)),
                              func.sum(ReconciliationSession.exception_count))
-                      .where(ReconciliationSession.tenant_id == tenant_id, ReconciliationSession.created_at >= since)
+                      .where(ReconciliationSession.tenant_id == tenant_id, ReconciliationSession.account_id.in_(select(BankAccount.id).where(BankAccount.tenant_id == tenant_id, BankAccount.is_demo.is_(False))) if not include_demo else True, ReconciliationSession.created_at >= since)
                       .group_by(wk).order_by(wk)).all()
     return {"series": [{"week": w.strftime("%Y-%m-%d"), "sessions": n, "matched": m or 0, "bank": b or 0,
                         "exceptions": e or 0, "match_rate": round((m or 0) / b, 4) if b else None}

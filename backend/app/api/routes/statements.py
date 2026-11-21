@@ -34,10 +34,10 @@ def _get(db, tenant_id: uuid.UUID, statement_id: uuid.UUID) -> Statement:
 
 @router.get("")
 def list_statements(db: DB, p: Principal = require("statements:read"), account_id: uuid.UUID | None = None,
-                    status: str | None = None, source: str | None = None, date_from: date | None = None,
+                    status: str | None = None, archived: bool = False, source: str | None = None, date_from: date | None = None,
                     date_to: date | None = None, page: int = Query(1, ge=1),
                     page_size: int = Query(25, ge=1, le=200)) -> dict:
-    q = select(Statement).where(Statement.tenant_id == p.tenant_id, Statement.deleted_at.is_(None))
+    q = select(Statement).where(Statement.tenant_id == p.tenant_id, Statement.deleted_at.is_not(None) if archived else Statement.deleted_at.is_(None))
     if account_id:
         q = q.where(Statement.account_id == account_id)
     if status:

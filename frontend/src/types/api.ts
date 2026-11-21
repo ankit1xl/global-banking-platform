@@ -338,6 +338,7 @@ export interface ReconException {
 }
 
 export interface ReconSessionDetail extends ReconSession {
+  available_statement_id?: string | null;
   currency: string;
   is_demo: boolean;
   matches: ReconMatch[];

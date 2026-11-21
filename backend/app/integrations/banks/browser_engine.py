@@ -1,7 +1,7 @@
 """Visible, ephemeral Playwright sessions. Secrets are entered only on the bank page.
 
 No tracing, authentication screenshots, storage-state exports, payload logging or private API integrations.
-Optional statement-screen images are captured only after account confirmation and validated download.
+Statement-screen images are captured after account confirmation and retained only with a validated download.
 Every Playwright object is created and disposed on the worker thread that owns it.
 """
 from __future__ import annotations
@@ -51,6 +51,19 @@ class BankSessionEnded(UserActionRequired):
 
 class BankObservationCaptured(Exception):
     """The matched account balance/screen check completed without a file download."""
+
+
+def capture_statement_screen(page):
+    """Capture authenticated evidence; never capture a password or OTP form."""
+    if page.locator('input[type="password"]:visible, input[autocomplete="one-time-code"]:visible').count():
+        return None
+    for _ in range(2):
+        try:
+            return page.screenshot(type="png", full_page=True, timeout=15000,
+                mask_color='#E2E8F0', mask=[page.locator('input[type="password"], input[autocomplete="one-time-code"], input[autocomplete="username"], input[name*="customer" i], input[name*="otp" i], textarea, [contenteditable="true"]')])
+        except Exception:
+            pass
+    return None
 
 
 def check_bank_access(page, access_state: dict) -> None:
@@ -384,7 +397,7 @@ def session_review(page, masked_number, access_state, qr_option_selected):
 def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
              date_from: date, date_to: date, progress, login_only: bool = False, password: str = "",
     on_review=None, verification_wait_seconds: int | None = None, on_statement_screenshot=None,
-    qr_login: bool = False, session_control=None) -> list[tuple[str, bytes]]:
+    qr_login: bool = False, session_control=None, on_collected=None, keep_open_on_error_seconds: int = 0) -> list[tuple[str, bytes]]:
     settings = get_settings()
     if not settings.browser_automation_enabled:
         raise ConfigurationMissing("Set BROWSER_AUTOMATION_ENABLED=true on the local Windows desktop")
@@ -406,6 +419,7 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=False, channel=settings.browser_channel)
             context = None
+            page = None
             try:
                 context = browser.new_context(accept_downloads=True, ignore_https_errors=False,
                                               service_workers="block")
@@ -469,6 +483,8 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
                                 try:
                                     captured = session_control(page)
                                 except BankObservationCaptured:
+                                    if on_collected:
+                                        on_collected([],page)
                                     return []
                                 if captured:
                                     files.extend(captured)
@@ -493,6 +509,8 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
                 else:
                     raise UserActionRequired("Bank login timed out; open the bank browser again", action="reauth")
                 if login_only:
+                    if on_collected:
+                        on_collected(files,page)
                     return files
                 progress(40, "Authentication confirmed; checking linked account")
                 confirm_account(page, profile, masked_number)
@@ -517,6 +535,7 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
                 confirm_account(page, profile, masked_number)
                 if blocked[0] or visible(page, profile.expired_selector):
                     raise UserActionRequired("Bank session expired; authenticate again", action="reauth")
+                screen = capture_statement_screen(page) if on_statement_screenshot else None
                 with page.expect_download(timeout=45000) as pending:
                     read_only_click(page.locator(profile.download_selector), profile.download_selector)
                 download = pending.value
@@ -533,18 +552,27 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
                 validate_download(content, name, profile.formats)
                 files.append((name, content))
                 if on_statement_screenshot:
-                    # Capture only a confirmed account's statement screen, never an authentication form.
-                    confirm_account(page, profile, masked_number)
-                    check_bank_access(page, access_state)
-                    if page.locator('input[type="password"]:visible, input[autocomplete="one-time-code"]:visible').count() == 0:
-                        try:
-                            on_statement_screenshot(page.screenshot(type="png", full_page=False,
-                                mask=[page.locator('input, textarea, [contenteditable="true"]')]))
-                        except Error:
-                            progress(74, "Statement downloaded; optional bank screen image unavailable")
+                    if screen is not None:
+                        on_statement_screenshot(screen)
+                    else:
+                        progress(74, "Statement downloaded; bank screenshot capture failed")
+                progress(75, "Statement downloaded and validated; saving results")
+                if on_collected:
+                    on_collected(files,page)
                 if profile.logout_selector and visible(page, profile.logout_selector):
                     page.locator(profile.logout_selector).click()
-                progress(75, "Statement downloaded and validated")
+                progress(98, "Bank processing complete; closing browser")
+            except Exception as failure:
+                from app.automation.handlers import JobCancelled
+                if keep_open_on_error_seconds and not isinstance(failure, JobCancelled) and getattr(failure,"action",None)!="processing_pending":
+                    hold_until=time.monotonic()+keep_open_on_error_seconds
+                    while context is not None and page is not None and not page.is_closed() and time.monotonic()<hold_until:
+                        progress(85,"Bank process needs attention; browser kept open for review. Close it manually when finished.")
+                        try:
+                            page.wait_for_timeout(1000)
+                        except Error:
+                            break
+                raise
             finally:
                 if context is not None:
                     with suppress(Exception):

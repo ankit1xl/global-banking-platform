@@ -25,7 +25,7 @@ def send_balance_email(ctx):
         return {"skipped": "Email alerts disabled"}
     balance = db.scalar(select(AccountBalance).where(AccountBalance.id == uuid.UUID(job.payload["balance_id"]),
         AccountBalance.tenant_id == job.tenant_id, AccountBalance.account_id == account.id))
-    if balance is None or balance.currency != account.currency:
+    if balance is None or balance.is_demo or balance.currency != account.currency:
         return {"skipped": "Balance unavailable for this account"}
     below_target = balance.amount < account.low_balance_threshold
     # Preserve the promise of previously queued warning-only jobs after this update.

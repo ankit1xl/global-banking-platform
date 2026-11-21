@@ -29,8 +29,10 @@ SORTS = {"date": Transaction.booking_date, "amount": Transaction.amount, "descri
 
 
 def _filtered(p: Principal, account_id, date_from, date_to, q, direction, status, category_id, min_amount,
-              max_amount, currency, duplicate_suspect, statement_id) -> Select:
+              max_amount, currency, duplicate_suspect, statement_id, archived=False) -> Select:
     s = select(Transaction).where(Transaction.tenant_id == p.tenant_id)
+    from app.services.list_archive import scope
+    s=scope(s,Transaction,"transactions",p.tenant_id,archived)
     if account_id:
         s = s.where(Transaction.account_id == account_id)
     if statement_id:
@@ -75,11 +77,11 @@ def list_transactions(db: DB, p: Principal = require("transactions:read"), accou
                       direction: str | None = Query(None, pattern="^(credit|debit)$"), status: str | None = None,
                       category_id: uuid.UUID | None = None, min_amount: Decimal | None = None,
                       max_amount: Decimal | None = None, currency: str | None = None,
-                      duplicate_suspect: bool | None = None, sort: str = "date",
+                      duplicate_suspect: bool | None = None, archived: bool = False, sort: str = "date",
                       order: str = Query("desc", pattern="^(asc|desc)$"), page: int = Query(1, ge=1),
                       page_size: int = Query(50, ge=1, le=500)) -> dict:
     base = _filtered(p, account_id, date_from, date_to, q, direction, status, category_id, min_amount, max_amount,
-                     currency, duplicate_suspect, statement_id)
+                     currency, duplicate_suspect, statement_id, archived=archived)
     sub = base.subquery()
     totals = db.execute(select(func.count(), func.coalesce(func.sum(sub.c.credit), 0),
                                func.coalesce(func.sum(sub.c.debit), 0), func.count(func.distinct(sub.c.currency)))
