@@ -22,7 +22,8 @@ from app.database.session import get_engine, session_scope
 from app.api.routes import browser_banking, finzola
 
 log = get_logger("app")
-AUTH_PATHS = ("/auth/login", "/auth/setup", "/auth/refresh")
+AUTH_PATHS = ("/auth/login", "/auth/setup", "/auth/refresh", "/auth/register", "/auth/forgot-password",
+              "/auth/reset-password", "/auth/verify-email", "/auth/resend-verification", "/auth/change-password")
 
 
 @asynccontextmanager
@@ -93,7 +94,7 @@ def create_app(*, with_lifespan: bool = True) -> FastAPI:
             response.headers.setdefault("Cache-Control", "no-store")
         elif not path.startswith("/api/docs") and not path.startswith("/api/redoc"):
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' "
+                "default-src 'self'; img-src 'self' blob: data: https:; style-src 'self' 'unsafe-inline' "
                 "https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; "
                 "connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; "
                 "frame-ancestors 'none'")
@@ -103,12 +104,15 @@ def create_app(*, with_lifespan: bool = True) -> FastAPI:
             log.warning("slow request", extra={"ctx": {"path": path, "ms": int((time.perf_counter() - start) * 1000)}})
         return response
 
-    from app.api.routes import exports, mail_activity, bulk_archive
+    from app.api.routes import exports, mail_activity, bulk_archive, schedules, platform
     api = APIRouter(prefix=s.api_prefix)
     for r in (auth.router, users.router, institutions.router, accounts.router, statements.router,
               transactions.router, reconciliation.router, automation.router, misc.router, webhooks.router,
-              browser_banking.router, finzola.router, exports.router, mail_activity.router, bulk_archive.router):
+              browser_banking.router, finzola.router, exports.router, mail_activity.router, bulk_archive.router, schedules.router):
         api.include_router(r)
+
+    api.include_router(platform.router)
+    api.include_router(platform.subscription_router)
 
     @api.get("/health", tags=["system"])
     def health() -> dict:
@@ -126,7 +130,7 @@ def create_app(*, with_lifespan: bool = True) -> FastAPI:
 
     # Serve the built React app (web + desktop) from the same origin when present.
     dist = Path(PROJECT_DIR / "frontend" / "dist")
-    if dist.is_dir():
+    if dist.is_dir() and (dist / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
         @app.get("/{full_path:path}", include_in_schema=False)

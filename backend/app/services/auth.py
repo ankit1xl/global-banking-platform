@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import record as audit
 from app.core.config import get_settings
-from app.core.errors import Conflict, Unauthorized, ValidationFailed
+from app.core.errors import Conflict, Forbidden, Unauthorized, ValidationFailed
 from app.core.security import (DUMMY_HASH, create_access_token, hash_password, hash_token, needs_rehash,
                                new_refresh_token, validate_password_strength, verify_password)
 from app.models.identity import Organization, User, UserSession
@@ -52,7 +52,7 @@ def initial_setup(db: Session, *, organisation: str, full_name: str, email: str,
     db.flush()
     user = User(tenant_id=org.id, email=email.lower().strip(), full_name=full_name.strip(),
                 password_hash=hash_password(password), role_id=system_role(db, "owner").id,
-                password_changed_at=datetime.now(UTC))
+                password_changed_at=datetime.now(UTC), email_verified_at=datetime.now(UTC))
     db.add(user)
     db.flush()
     bootstrap_tenant(db, org.id)
@@ -62,6 +62,8 @@ def initial_setup(db: Session, *, organisation: str, full_name: str, email: str,
 
 
 def _issue(db: Session, user: User, family: uuid.UUID, ip: str | None, ua: str | None) -> TokenPair:
+    from app.services.tenancy import ensure_access
+    ensure_access(db, user.tenant_id, business=False)
     s = get_settings()
     raw = new_refresh_token()
     now = datetime.now(UTC)
@@ -104,6 +106,9 @@ def login(db: Session, *, email: str, password: str, ip: str | None, ua: str | N
               ip=ip, user_agent=ua)
         db.commit()
         raise Unauthorized("Invalid email or password", code="invalid_credentials")
+    if (user.preferences or {}).get("email_verification_required") and user.email_verified_at is None:
+        raise Forbidden("Verify your email address before signing in. You can request a new verification email.",
+                        code="email_verification_required")
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
     user.failed_login_count, user.locked_until, user.last_login_at = 0, None, now
@@ -134,7 +139,7 @@ def refresh(db: Session, *, refresh_token: str, ip: str | None, ua: str | None) 
         db.commit()
         raise Unauthorized("Session expired", code="session_expired")
     user = db.get(User, sess.user_id)
-    if user is None or not user.is_active or user.deleted_at is not None:
+    if user is None or not user.is_active or user.deleted_at is not None or ((user.preferences or {}).get("email_verification_required") and user.email_verified_at is None):
         raise Unauthorized("User is not active")
     pair = _issue(db, user, sess.family_id, ip, ua)
     new = db.scalar(select(UserSession).where(UserSession.refresh_token_hash == hash_token(pair.refresh_token)))
@@ -169,4 +174,7 @@ def change_password(db: Session, *, user: User, current: str, new: str) -> None:
     user.password_changed_at = datetime.now(UTC)
     db.execute(update(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
                .values(revoked_at=datetime.now(UTC), revoke_reason="password_changed"))
+    from app.models.identity import AuthToken
+    db.execute(update(AuthToken).where(AuthToken.user_id == user.id, AuthToken.purpose == "reset_password",
+        AuthToken.used_at.is_(None)).values(used_at=datetime.now(UTC)))
     audit(db, action="auth.password_change", tenant_id=user.tenant_id, actor_user_id=user.id)

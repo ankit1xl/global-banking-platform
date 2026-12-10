@@ -27,6 +27,7 @@ storage/statements/*
 storage/reports/*
 storage/exports/*
 storage/bank_evidence/
+storage/db-backups/
 docs/previews/
 !storage/**/.gitkeep
 
@@ -35,3 +36,6 @@ docs/previews/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local previews may contain private bank evidence
+artifacts/

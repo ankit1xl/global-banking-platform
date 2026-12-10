@@ -20,6 +20,8 @@ class Organization(UUIDPk, Timestamps, SoftDelete, Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Europe/London")
     country_code: Mapped[str | None] = mapped_column(String(2))
     demo_mode: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
+    status_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class Permission(UUIDPk, Base):
@@ -55,10 +57,12 @@ class User(UUIDPk, TenantScoped, Timestamps, SoftDelete, Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("roles.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     preferences: Mapped[dict] = mapped_column(JSONB, default=dict)
     role: Mapped[Role] = relationship(lazy="joined", innerjoin=True)
 
@@ -78,3 +82,13 @@ class UserSession(UUIDPk, TenantScoped, Timestamps, Base):
     replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     ip_address: Mapped[str | None] = mapped_column(INET)
     user_agent: Mapped[str | None] = mapped_column(Text)
+
+
+class AuthToken(UUIDPk, TenantScoped, Timestamps, Base):
+    __tablename__ = "auth_tokens"
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(24))
+    email: Mapped[str] = mapped_column(String(254))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

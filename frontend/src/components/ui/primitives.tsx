@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { Loader2 } from 'lucide-react';
-import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode,
+import { cloneElement, isValidElement, useId, forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode,
   type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { statusTone, type Tone } from '@/utils/status';
 
@@ -110,10 +110,14 @@ export function Spinner({ className }: { className?: string }) {
 /* ---------- Form controls ---------- */
 export function Field({ label, hint, error, children, htmlFor, required }: { label: string; hint?: ReactNode;
   error?: string | null; children: ReactNode; htmlFor?: string; required?: boolean }) {
+  const generatedId = useId();
+  const control = isValidElement<{ id?: string }>(children) ? children : null;
+  const controlId = htmlFor ?? control?.props.id ?? generatedId;
+  const associate = !htmlFor && control && (typeof control.type !== 'string' || ['input', 'select', 'textarea'].includes(control.type));
   return (
     <div>
-      <label htmlFor={htmlFor} className="label">{label}{required && <span className="text-red-500"> *</span>}</label>
-      {children}
+      <label htmlFor={controlId} className="label">{label}{required && <span className="text-red-500"> *</span>}</label>
+      {associate ? cloneElement(control, { id: controlId }) : children}
       {error ? <p className="mt-1 text-xs text-red-600 dark:text-red-400" role="alert">{error}</p>
         : hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
     </div>

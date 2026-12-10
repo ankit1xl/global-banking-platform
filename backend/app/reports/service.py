@@ -18,6 +18,8 @@ def generate_report(db: Session, *, tenant_id: uuid.UUID, report_type: str, file
                     user_id: uuid.UUID | None, trigger: str = "manual") -> Report:
     if report_type not in REPORT_TYPES:
         raise ValidationFailed(f"Unknown report type '{report_type}'")
+    if db.info.get("account_access") is not None:
+        params = {**params, "access_account_ids": sorted(str(a) for a in db.info["account_access"])}
     if file_format not in RENDERERS:
         raise ValidationFailed("Format must be xlsx, csv or pdf")
     try:

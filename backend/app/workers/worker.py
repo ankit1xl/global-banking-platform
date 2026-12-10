@@ -44,6 +44,11 @@ def execute_job(job_id: uuid.UUID) -> str:
         job = db.get(AutomationJob, job_id)
         if job is None:
             return "missing"
+        from app.services.tenancy import accessible
+        if job.cancel_requested or not accessible(db, job.tenant_id, business=job.job_type != "account_email"):
+            job.status, job.cancel_requested, job.finished_at = "cancelled", True, queue.now()
+            db.commit()
+            return "cancelled"
         if job.account_id:
             lock_conn = get_engine().connect()
             got = lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _lock_key(job.account_id)}).scalar()
@@ -145,7 +150,7 @@ def execute_job(job_id: uuid.UUID) -> str:
                 code, retryable = "internal_error", True
                 log.error("job crashed", extra={"ctx": {"job": str(job_id), "trace": traceback.format_exc()[-2000:]}})
             permanent = queue.fail(db, job, code=code, message=message, retryable=retryable,
-                                   base_delay=3 if job.job_type == "finzola_deliver" else settings.retry_base_seconds)
+                                   base_delay=3 if job.job_type == "finzola_deliver" else job.payload.get("retry_delay_seconds", settings.retry_base_seconds))
             if isinstance(exc, (ConsentExpired, AuthenticationRequired)):
                 _mark_connection(db, job, "consent_expired" if isinstance(exc, ConsentExpired) else "requires_auth",
                                  message)

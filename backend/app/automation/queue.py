@@ -13,7 +13,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import Integer, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -70,10 +70,16 @@ _CLAIM_SQL = text("""
     WITH candidate AS (
         SELECT j.id FROM automation_jobs j
         LEFT JOIN automation_settings s ON s.tenant_id = j.tenant_id
+        JOIN organizations o ON o.id = j.tenant_id
+        LEFT JOIN tenant_subscriptions sub ON sub.tenant_id = j.tenant_id
         WHERE j.status IN ('queued','retry_scheduled')
+          AND o.status = 'active' AND o.deleted_at IS NULL
+          AND (j.job_type = 'account_email' OR sub.id IS NULL OR
+               (sub.status IN ('active','trialing') AND (sub.expires_at IS NULL OR sub.expires_at > now())))
           AND j.run_after <= now()
           AND j.cancel_requested = false
-          AND (COALESCE(s.paused, false) = false OR
+          AND (COALESCE(s.paused, false) = false OR j.job_type IN ('email_report','smtp_test','invitation_email','account_email','threshold_email') OR
+               (j.job_type = 'balance_email' AND j.payload->>'automation_run_key' IS NOT NULL) OR
                (j.trigger = 'manual' AND (j.payload->>'user_requested_browser' = 'true' OR j.payload->>'user_requested_delivery' = 'true')))
         ORDER BY j.priority, j.run_after
         FOR UPDATE OF j SKIP LOCKED
@@ -163,14 +169,15 @@ def recover_stale(db: Session) -> int:
     """Jobs whose worker died (process crash, DB restart) are retried or failed — never left 'running'."""
     s = get_settings()
     cutoff = now() - timedelta(seconds=s.job_stale_seconds)
-    hard_timeout = now() - timedelta(seconds=s.job_timeout_seconds)
     stale = db.scalars(select(AutomationJob).where(
         AutomationJob.status == "running",
         (AutomationJob.heartbeat_at < cutoff) |
-        (func.coalesce(AutomationJob.locked_at, AutomationJob.started_at) < hard_timeout))
+        (func.extract("epoch", func.now() - func.coalesce(AutomationJob.locked_at, AutomationJob.started_at)) >
+         func.coalesce(AutomationJob.payload["timeout_seconds"].astext.cast(Integer), s.job_timeout_seconds)))
         .with_for_update(skip_locked=True)).all()
     for job in stale:
         attempt_started = job.locked_at or job.started_at
+        hard_timeout = now() - timedelta(seconds=job.payload.get("timeout_seconds", s.job_timeout_seconds))
         timed_out = attempt_started is not None and attempt_started < hard_timeout
         fail(db, job, code="job_timeout" if timed_out else "worker_lost",
              message="Job exceeded its timeout" if timed_out else "Worker stopped responding; job recovered",

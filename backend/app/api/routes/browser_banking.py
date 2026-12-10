@@ -43,6 +43,7 @@ def scoped_credentials(account, profile):
     credentials = decrypt_json(account.browser_identifier_encrypted, str(account.tenant_id)) \
         if account.browser_identifier_encrypted else {}
     if credentials.get("scope") == profile.credential_scope:
+        credentials.pop("password", None)
         return credentials
     # Legacy records held an identifier only. Never reuse a password across scopes.
     if "scope" not in credentials:
@@ -66,8 +67,8 @@ def save_bank_login(account_id: uuid.UUID, body: SavedBankLogin, db: DB,
     db.execute(select(type(account).id).where(type(account).id == account.id).with_for_update())
     profile = profile_for(db, p.tenant_id, body.profile_key)
     validate_account_profile(account, profile)
-    if body.password is not None and not profile.public()["capabilities"]["saved_login"]:
-        raise Conflict("Password login fields have not been reviewed for this bank", code="login_review_required")
+    if body.password is not None:
+        raise ValidationFailed("Bank passwords are never stored. Enter your password only on the official bank website")
     customer_id = body.customer_id.strip()
     if not customer_id:
         raise ValidationFailed("Enter your Customer ID / User ID")
@@ -76,8 +77,7 @@ def save_bank_login(account_id: uuid.UUID, body: SavedBankLogin, db: DB,
     if credentials.get("customer_id") != customer_id:
         credentials.pop("password", None)
     credentials.update(customer_id=customer_id, scope=profile.credential_scope, profile_key=profile.key)
-    if body.password is not None:
-        credentials["password"] = body.password.get_secret_value()
+    credentials.pop("password", None)
     account.browser_identifier_encrypted = encrypt_json(credentials, str(p.tenant_id))
     audit(db, action="browser.credentials.save", tenant_id=p.tenant_id, actor_user_id=p.user_id,
           entity_type="bank_account", entity_id=account.id, meta={"profile_key": profile.key})
@@ -189,8 +189,8 @@ def start_browser(account_id: uuid.UUID, body: BrowserStart, db: DB,
             raise ValidationFailed("Save the changed Customer ID and password before authenticating")
         if not profile.public()["capabilities"]["saved_login"]:
             raise Conflict("Login fields require review before saved authentication", code="login_review_required")
-        if not credentials.get("customer_id") or not credentials.get("password"):
-            raise ValidationFailed("Save your Customer ID and password before pressing Authenticate",
+        if not credentials.get("customer_id"):
+            raise ValidationFailed("Save your Customer ID first; enter your password on the official bank page",
                                    code="saved_login_required")
     if body.qr_login or body.authenticate:
         from app.services.monitoring import settings_for as monitoring_for, save_settings
@@ -211,7 +211,8 @@ def start_browser(account_id: uuid.UUID, body: BrowserStart, db: DB,
             active.payload = {**{k: v for k, v in active.payload.items() if k != "review_steps"},
                               "interactive_approved": not body.login_only or body.authenticate,
                               "authenticate": body.authenticate, "qr_login": body.qr_login,
-                              "user_requested_browser": True, "statement_review": capture_reviewed}
+                              "user_requested_browser": True, "statement_review": capture_reviewed,
+                              "balance_email_run_key": str(uuid.uuid4())}
             active.result = {"data_retrieved": False}
             active.trigger = "manual"
             active.status, active.run_after, active.requires_user_action = "queued", queue.now(), None

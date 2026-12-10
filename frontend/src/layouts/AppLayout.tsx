@@ -29,6 +29,7 @@ export const NAV = [
 ];
 
 function Brand({ collapsed }: { collapsed?: boolean }) {
+  const { data } = useQuery({ queryKey: ['public-brand'], queryFn: authApi.setupStatus, enabled: false });
   return (
     <div className="flex items-center gap-2.5 px-1">
       <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-700 text-white shadow-sm">
@@ -37,7 +38,7 @@ function Brand({ collapsed }: { collapsed?: boolean }) {
       </div>
       {!collapsed && (
         <div className="leading-tight min-w-0">
-          <div className="text-[15px] font-semibold tracking-tight text-ink">Meridian</div>
+          <div className="text-[15px] font-semibold tracking-tight text-ink truncate">{data?.brand_name ?? 'Meridian'}</div>
           <div className="text-[11px] text-muted">Banking Intelligence</div>
         </div>
       )}
@@ -154,7 +155,7 @@ export function AppLayout() {
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-700 text-[12px] font-semibold text-white">{initials}</span>
                 <span className="hidden sm:block text-left leading-tight">
                   <span className="block text-[13px] font-medium text-ink max-w-[160px] truncate">{user?.full_name}</span>
-                  <span className="block text-[11px] text-muted">{user?.role_name}</span>
+                  <span className="block text-[11px] text-muted max-w-[210px] truncate" title={user?.email}>{user?.email}</span>
                 </span>
               </button>
               <AnimatePresence>
@@ -165,6 +166,7 @@ export function AppLayout() {
                       <p className="text-sm font-medium text-ink truncate">{user?.full_name}</p>
                       <p className="text-[12px] text-muted truncate">{user?.email}</p>
                     </div>
+                    <button role="menuitem" onClick={() => navigate('/profile')} className="w-full flex items-center gap-2 rounded-md px-3 py-2 text-sm text-ink hover:bg-surface-2">My profile &amp; password</button>
                     <button role="menuitem" onClick={() => navigate('/settings')} className="w-full flex items-center gap-2 rounded-md px-3 py-2 text-sm text-ink hover:bg-surface-2">
                       <Settings className="h-4 w-4 text-muted" />Settings</button>
                     <button role="menuitem" onClick={signOut} className="w-full flex items-center gap-2 rounded-md px-3 py-2 text-sm text-ink hover:bg-surface-2">

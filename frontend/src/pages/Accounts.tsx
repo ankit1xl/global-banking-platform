@@ -11,7 +11,9 @@ import { AddAccountModal } from '@/features/accounts/AddAccountModal';
 import { AutomationActions, AutomationStatusBadge } from '@/features/accounts/AutomationControls';
 import { ConnectionSetupModal } from '@/features/accounts/ConnectionSetupModal';
 import { MonitoringControls } from '@/features/accounts/MonitoringControls';
-import { Modal } from '@/components/ui/Modal';
+import { Modal, ConfirmDialog } from '@/components/ui/Modal';
+import { EditAccountModal } from '@/features/accounts/EditAccountModal';
+import { useAction } from '@/hooks/useMutationToast';
 import { UploadStatementModal } from '@/features/statements/UploadStatementModal';
 import { useDebounce } from '@/hooks/useDebounce';
 import { accountsApi } from '@/services/api';
@@ -28,6 +30,9 @@ function primaryBalance(a: Account) {
 }
 
 export default function Accounts() {
+  const [editing, setEditing] = useState<Account | null>(null);
+  const [deleting, setDeleting] = useState<Account | null>(null);
+  const remove = useAction(() => accountsApi.remove(deleting!.id), { success: 'Account archived; history retained', invalidate: [['accounts']], onSuccess: () => setDeleting(null) });
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState('');
   const [health, setHealth] = useState('');
@@ -75,6 +80,10 @@ export default function Accounts() {
     { key: 'actions', header: '', align: 'right', cell: (a) => (
       <div className="flex flex-wrap justify-end gap-2" onClick={(e) => e.stopPropagation()}>
         <AutomationActions account={a} onConnect={() => setConnect(a)} />
+        <Button size="sm" variant="outline" onClick={() => navigate(`/accounts/${a.id}`)}>View</Button>
+        {can('accounts:write') && <><Button size="sm" variant="outline" onClick={() => setEditing(a)}>Edit</Button>
+          <Button size="sm" variant="outline" onClick={() => navigate('/automation')}>Configure automation</Button>
+          <Button size="sm" variant="outline" onClick={() => setDeleting(a)}>Delete</Button></>}
         <Button size="sm" variant="ghost" icon={<History className="h-3.5 w-3.5" />} onClick={() => navigate(`/accounts/${a.id}#history`)}>History</Button>
       </div>) },
   ];
@@ -109,9 +118,11 @@ export default function Accounts() {
             body="Add an account, authorise its connection once and let automation collect balances and transactions."
             action={can('accounts:write') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setParams({ add: '1' })}>Add account</Button>} />} />
       </Card>
-      <AddAccountModal open={params.get('add') === '1'} onClose={() => setParams({})}
+      <AddAccountModal initialCountry={params.get('country') ?? ''} initialInstitution={params.get('institution_id') ?? ''} open={params.get('add') === '1'} onClose={() => setParams({})}
         onCreated={(a) => navigate(`/accounts/${a.id}${a.automation?.action_required ? '?connect=1' : ''}`)} />
       <UploadStatementModal open={upload} onClose={() => setUpload(false)} />
+      {editing && <EditAccountModal key={editing.id} account={editing} onClose={() => setEditing(null)} />}
+      <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} onConfirm={() => remove.mutate(undefined)} loading={remove.isPending} destructive title="Delete account?" confirmLabel="Delete account" body={`Archive ${deleting?.nickname ?? 'this account'} and disconnect it? Transaction and audit history are retained. Active jobs must be cancelled first.`} />
       {connect && <ConnectionSetupModal account={connect} open={!!connect} onClose={() => setConnect(null)} />}
       {monitoring && <Modal open onClose={() => setMonitoring(null)} title={`Balance target — ${monitoring.nickname}`} size="xl">
         <MonitoringControls account={list.data?.find((a) => a.id === monitoring.id) ?? monitoring} editable={can('accounts:write')} />

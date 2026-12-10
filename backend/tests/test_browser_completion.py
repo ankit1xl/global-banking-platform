@@ -38,7 +38,7 @@ def prepare(db,account):
     db.add(image)
     record_snapshot(db,account=bank,balance_type='available',amount=Decimal('80'),currency='INR',
         as_of=datetime.now(UTC),source='browser',verification_status='bank_page_observed',job_id=job.id)
-    check_low_balance(db,bank)
+    check_low_balance(db,bank,run_job_id=job.id)
     db.flush()
     return bank,job,image
 

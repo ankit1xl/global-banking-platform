@@ -1,3 +1,4 @@
+import { EvidenceImage } from '@/features/statements/EvidenceImage';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Download, Eye, GitCompareArrows, RefreshCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -90,6 +91,7 @@ export default function StatementDetail() {
       {s.is_demo && <div className="mb-4"><Notice tone="demo">Synthetic demo statement produced by the Demo Bank Simulator — not a real bank document.</Notice></div>}
       {(s.file?.format === 'pdf' || s.bank_screenshot_available) && <Card className="mb-4">
         <CardHeader title="Statement images" subtitle="Download an image of any PDF page or the bank statement screen captured during collection." />
+        {s.bank_screenshot_available && <div className="mb-4"><EvidenceImage path={`/statements/${id}/screenshot?source=bank`} title="Bank statement screen captured during download" /></div>}
         <div className="flex flex-wrap items-end gap-3">
           {s.file?.format === 'pdf' && <>
             <label className="text-sm">PDF page

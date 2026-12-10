@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import String, and_, func, select
@@ -107,10 +107,22 @@ def alert_balance(db: Session, account: BankAccount) -> AccountBalance | None:
     return max(latest, key=lambda x: (x.as_of, -("available", "current", "ledger", "statement_closing").index(x.balance_type)))
 
 
-def check_low_balance(db: Session, account: BankAccount) -> None:
+def check_low_balance(db: Session, account: BankAccount, *, run_job_id: uuid.UUID | None = None):
+    from app.services.monitoring import settings_for, ensure_target_emails
+    if run_job_id is not None and account.low_balance_threshold is not None and not account.is_demo:
+        from app.models.automation import AutomationJob
+        run = db.get(AutomationJob, run_job_id)
+        if run is None or run.tenant_id != account.tenant_id or run.account_id != account.id:
+            raise ValueError("Balance email run must belong to this account")
+        ensure_target_emails(db, account, run.created_by)
+    if settings_for(db, account).advanced_alerts:
+        from app.services.balance_alerts import evaluate
+        evaluate(db, account, suppress_email_types=("below_target", "below_minimum") if run_job_id else ())
+        if run_job_id is None:
+            return
     if account.low_balance_threshold is None:
         return
-    b = alert_balance(db, account)
+    b = fresh_alert_balance(db, account)
     if b is None:
         return
     if b.amount < account.low_balance_threshold:
@@ -121,8 +133,43 @@ def check_low_balance(db: Session, account: BankAccount) -> None:
                link=f"/accounts/{account.id}", entity_type="bank_account", entity_id=account.id,
                dedupe_key=f"low_balance:{account.id}:{b.as_of.date()}")
     from app.services.monitoring import settings_for
-    if not account.is_demo and settings_for(db, account).email_enabled:
+    if not account.is_demo and (settings_for(db, account).email_enabled or run_job_id is not None):
         from app.automation.queue import enqueue
-        enqueue(db, tenant_id=account.tenant_id, account_id=account.id, job_type="balance_email",
-                payload={"balance_id": str(b.id)}, trigger="pipeline", priority=60, parent_job_id=b.job_id,
-                idempotency_key=f"balance-email:{account.id}:{b.id}:{account.low_balance_threshold}")
+        from app.models.automation import AutomationJob
+        payload = {"balance_id": str(b.id)}
+        key = f"balance-email:{account.id}:{b.id}:{account.low_balance_threshold}"
+        parent = b.job_id
+        if run_job_id is not None:
+            if b.amount >= account.low_balance_threshold:
+                return None
+            run = db.get(AutomationJob, run_job_id)
+            if run is None or run.tenant_id != account.tenant_id or run.account_id != account.id:
+                raise ValueError("Balance email run must belong to this account")
+            token = str((run.payload or {}).get("balance_email_run_key") or run.run_id or run.id)
+            key = f"balance-run:{account.id}:{token}"
+            payload.update(automation_job_id=str(run.id), automation_run_key=token, target_alert_required=True)
+            parent = run.id
+        else:
+            # Parsing/settings callbacks must not duplicate the warning already queued by this run.
+            existing = db.scalar(select(AutomationJob).where(AutomationJob.tenant_id == account.tenant_id,
+                AutomationJob.account_id == account.id, AutomationJob.job_type == "balance_email",
+                AutomationJob.payload["balance_id"].astext == str(b.id),
+                AutomationJob.payload["automation_run_key"].astext.is_not(None)).limit(1))
+            if existing is not None:
+                return existing
+        job, _ = enqueue(db, tenant_id=account.tenant_id, account_id=account.id, job_type="balance_email",
+                payload=payload, trigger="pipeline", priority=60, parent_job_id=parent, idempotency_key=key)
+        return job
+
+
+def fresh_alert_balance(db: Session, account: BankAccount) -> AccountBalance | None:
+    from app.services.monitoring import settings_for
+    balance = alert_balance(db, account)
+    if balance is None or account.is_demo:
+        return balance
+    cfg = settings_for(db, account)
+    if balance.verification_status not in ("provider_reported", "statement_derived", "bank_page_observed"):
+        return None
+    if not timedelta(0) <= datetime.now(UTC) - balance.as_of <= timedelta(hours=cfg.stale_after_hours):
+        return None
+    return balance

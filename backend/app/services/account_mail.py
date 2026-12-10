@@ -58,7 +58,23 @@ def save_mail(db, account, body, user_id):
 def mail_settings(db, account):
     row = row_for(db, account)
     if row is None:
-        return get_settings()  # Existing installations can retain their environment sender.
+        from app.services.smtp import configuration
+        value = configuration(db, account.tenant_id)
+        if value and value["enabled"]:
+            return SimpleNamespace(smtp_host=value["host"], smtp_port=value["port"], smtp_from=value["sender"],
+                smtp_username=value["username"], smtp_password=value["password"], smtp_security=value["security"])
+        default = get_settings()
+        if default.smtp_host and default.smtp_from:
+            return default  # Existing installations can retain their environment sender.
+        from app.services.platform_mail import configuration
+        platform = configuration(db)
+        if platform.auth_smtp_host and platform.auth_smtp_from:
+            # SaaS workspaces can send required target warnings through the platform
+            # sender without reading another customer's SMTP settings.
+            return SimpleNamespace(smtp_host=platform.auth_smtp_host, smtp_port=platform.auth_smtp_port,
+                smtp_from=platform.auth_smtp_from, smtp_username=platform.auth_smtp_username,
+                smtp_password=platform.auth_smtp_password, smtp_security=platform.auth_smtp_security)
+        return default
     value = decrypt_json(row.value["encrypted"], context(account))
     return SimpleNamespace(smtp_host=value["host"], smtp_port=value["port"], smtp_from=value["sender"],
         smtp_username=value["username"], smtp_password=value["password"], smtp_security=value["security"])

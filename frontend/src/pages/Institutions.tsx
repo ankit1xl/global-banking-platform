@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Globe2, Landmark, Plus, Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -15,7 +16,7 @@ import type { Institution, Provider } from '@/types/api';
 function AddInstitution({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [f, setF] = useState({ name: '', country_code: 'GB', bic: '' });
   const countries = useQuery({ queryKey: ['countries'], queryFn: institutionsApi.countries, enabled: open });
-  const add = useAction(() => institutionsApi.create({ name: f.name, country_code: f.country_code, bic: f.bic || undefined }),
+  const add = useAction(() => institutionsApi.create({ name: f.name, country_code: f.country_code, bic: f.bic.trim().toUpperCase() || undefined }),
     { success: 'Institution added', invalidate: [['institutions']], onSuccess: onClose });
   const submit = (e: FormEvent) => { e.preventDefault(); add.mutate(undefined); };
   return (
@@ -84,6 +85,7 @@ export default function Institutions() {
     { key: 'caps', header: 'Data available', cell: (i) => <div className="flex flex-wrap gap-1">
       {i.supports_balances && <Badge>Balances</Badge>}{i.supports_transactions && <Badge>Transactions</Badge>}{i.supports_statements && <Badge>Statements</Badge>}</div> },
     { key: 'ccy', header: 'Currencies', cell: (i) => <span className="text-[13px]">{i.supported_currencies.join(', ') || '—'}</span> },
+    { key: 'add', header: 'Add account', cell: (i) => can('accounts:write') && <Link className="link" to={`/accounts?add=1&country=${i.country_code}&institution_id=${i.id}`}>Add bank account</Link> },
     { key: 'accounts', header: 'Your accounts', align: 'right', cell: (i) => <span className="num">{i.account_count ?? 0}</span> },
   ];
 
@@ -91,7 +93,7 @@ export default function Institutions() {
     <>
       <PageHeader eyebrow="Banking" title="Institutions & integrations"
         subtitle="Banks you can monitor and the channel through which their data is accessed. Real connectivity is only claimed once verified per provider."
-        actions={can('accounts:write') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add institution</Button>} />
+        actions={can('accounts:write') && <><Link className="link" to="/accounts?add=1">Add bank account</Link><Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add institution</Button></>} />
       <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={[{ value: 'institutions', label: 'Institutions', count: list.data?.total },
         { value: 'providers', label: 'Integration providers' }]} /></div>
       {tab === 'institutions' ? (

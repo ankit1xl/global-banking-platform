@@ -23,6 +23,7 @@ CSV = b'Date,Description,Debit,Credit,Balance\n2026-01-01,Opening balance,,,1000
 
 def configure(client, account, **changes):
     body = {"verification_wait_seconds": 120, "email_enabled": True,
+            "stale_after_hours": 8760,  # Historical statement fixture: explicitly permit its reporting period.
             "recipients": ["account-alert@example.com"], "capture_statement_screenshot": True,
             "low_balance_threshold": "900"}
     return client.put(f"/api/v1/accounts/{account['id']}/monitoring", json={**body, **changes})
@@ -146,6 +147,7 @@ def test_pdf_page_images_are_scoped_and_bounds_checked(client, owner):
     response = client.get(path, params={'page': 2})
     assert response.status_code == 200 and response.content.startswith(b'\x89PNG')
     assert response.headers['cache-control'] == 'no-store'
+    assert "img-src 'self' blob:" in client.get('/').headers['content-security-policy']
     assert client.get(path, params={'page': 3}).status_code == 404
     assert client.get(path, params={'source': 'bank'}).status_code == 404
     assert client.get(f'/api/v1/statements/{uuid.uuid4()}/screenshot').status_code == 404
@@ -303,3 +305,24 @@ def test_statement_screen_retries_capture_and_skips_authentication():
     page.locator.return_value.count.return_value = 1
     assert capture_statement_screen(page) is None
     page.screenshot.assert_not_called()
+
+
+def test_balance_email_preview_uses_verified_balance_and_never_sends(client, owner):
+    account = _hdfc_manual_account(client)
+    path = f"/api/v1/accounts/{account['id']}/balance-email-preview"
+    assert client.get(path).status_code == 422
+    with session_scope() as db:
+        bank = db.get(BankAccount, uuid.UUID(account['id']))
+        bank.low_balance_threshold = Decimal('25000')
+        record_snapshot(db, account=bank, balance_type='available', amount=Decimal('1250'), currency='INR',
+                        as_of=datetime.now(UTC), source='provider')
+    response = client.get(path)
+    assert response.status_code == 200
+    assert 'text/html' in response.headers['content-type']
+    assert response.headers['cache-control'] == 'no-store'
+    assert "img-src 'self' blob:" in client.get('/').headers['content-security-policy']
+    assert 'INR 1,250.00' in response.text and 'INR 23,750.00' in response.text
+    assert 'BELOW YOUR TARGET' in response.text
+    with session_scope() as db:
+        assert db.scalar(select(AutomationJob.id).where(AutomationJob.job_type == 'balance_email')) is None
+    assert client.get(f'/api/v1/accounts/{uuid.uuid4()}/balance-email-preview').status_code == 404

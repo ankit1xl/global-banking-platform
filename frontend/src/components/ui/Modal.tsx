@@ -20,6 +20,8 @@ const WIDTH = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl'
 /** Accessible dialog: focus trap, Escape to close, scroll lock, returns focus on close. */
 export function Modal({ open, onClose, title, description, children, footer, size = 'md' }: ModalProps) {
   const panel = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
   const titleId = useId();
   const descId = useId();
 
@@ -29,11 +31,12 @@ export function Modal({ open, onClose, title, description, children, footer, siz
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const t = window.setTimeout(() => {
+      if (panel.current?.contains(document.activeElement)) return;
       const first = panel.current?.querySelector<HTMLElement>('input,select,textarea,button:not([data-close])');
       (first ?? panel.current)?.focus();
     }, 30);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
+      if (e.key === 'Escape') { e.stopPropagation(); closeRef.current(); }
       if (e.key === 'Tab' && panel.current) {
         const f = panel.current.querySelectorAll<HTMLElement>(
           'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
@@ -50,7 +53,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       document.body.style.overflow = overflow;
       prev?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   return createPortal(
     <AnimatePresence>

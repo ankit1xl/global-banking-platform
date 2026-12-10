@@ -8,7 +8,7 @@ and per-slot idempotency keys make double-enqueueing impossible.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -17,6 +17,7 @@ from sqlalchemy import and_, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.automation import queue
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.database.session import get_sessionmaker
 from app.models.automation import AutomationSettings
@@ -65,6 +66,9 @@ def _base_eligible(tenant_id: uuid.UUID):
 
 
 def eligible_accounts(db: Session, tenant_id: uuid.UUID, *, own_schedule: bool | None = False) -> list[BankAccount]:
+    from app.services.tenancy import accessible
+    if not accessible(db, tenant_id):
+        return []
     q = _base_eligible(tenant_id)
     if own_schedule is False:
         q = q.where(BankAccount.sync_schedule.is_(None))
@@ -73,7 +77,6 @@ def eligible_accounts(db: Session, tenant_id: uuid.UUID, *, own_schedule: bool |
     accounts = list(db.scalars(q.order_by(BankAccount.nickname)))
     # A manual-import connection may also have an owner-reviewed browser observation flow.
     from app.automation.browser_jobs import saved_login_profile, reviewed_statement_flow
-    from app.core.config import get_settings
     if get_settings().browser_automation_enabled:
         seen = {a.id for a in accounts}
         candidates = select(BankAccount).where(BankAccount.tenant_id == tenant_id,
@@ -93,6 +96,18 @@ def eligible_accounts(db: Session, tenant_id: uuid.UUID, *, own_schedule: bool |
     return accounts
 
 
+def named_account_ids(db, tenant_id):
+    from app.models.schedules import Schedule, ScheduleAccount
+    return set(db.scalars(select(ScheduleAccount.account_id).join(Schedule, Schedule.id == ScheduleAccount.schedule_id)
+        .where(Schedule.tenant_id == tenant_id, Schedule.kind == "automation")))
+
+
+def named_only_mode(db, tenant_id):
+    from app.models.system import SystemSetting
+    row = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == tenant_id, SystemSetting.key == "automation_mode"))
+    return bool(row and row.value.get("named_only"))
+
+
 def manual_accounts(db: Session, tenant_id: uuid.UUID) -> list[BankAccount]:
     return list(db.scalars(
         select(BankAccount).join(BankConnection, BankConnection.id == BankAccount.connection_id)
@@ -103,10 +118,17 @@ def manual_accounts(db: Session, tenant_id: uuid.UUID) -> list[BankAccount]:
 
 def start_run(db: Session, s: AutomationSettings, *, trigger: str, slot: datetime,
               user_id: uuid.UUID | None = None) -> tuple[uuid.UUID, int]:
+    from app.services.tenancy import ensure_access
+    ensure_access(db, s.tenant_id)
     run_id = uuid.uuid4()
+    if trigger == "schedule" and named_only_mode(db, s.tenant_id):
+        return run_id, 0
     slot_key = slot.strftime("%Y%m%dT%H%M")
     created = 0
     accounts = eligible_accounts(db, s.tenant_id, own_schedule=False if trigger == "schedule" else None)
+    if trigger == "schedule":
+        named = named_account_ids(db, s.tenant_id)
+        accounts = [a for a in accounts if a.id not in named]
     if trigger == "manual":
         seen = {a.id for a in accounts}
         saved_accounts = db.scalars(select(BankAccount).where(BankAccount.tenant_id == s.tenant_id,
@@ -159,8 +181,11 @@ def tick() -> int:
         if recovered:
             log.warning("scheduler recovered stale jobs", extra={"ctx": {"count": recovered}})
         now = datetime.now(UTC)
+        from app.services.tenancy import accessible
         for s in db.scalars(select(AutomationSettings).where(AutomationSettings.master_enabled.is_(True))
                             .with_for_update(skip_locked=True)):
+            if not accessible(db, s.tenant_id):
+                continue
             if s.next_run_at is None:
                 s.next_run_at = compute_next_run(s, now)
                 continue
@@ -177,7 +202,13 @@ def tick() -> int:
         # accounts with their own schedule (per-account cron + time zone)
         for s in db.scalars(select(AutomationSettings).where(AutomationSettings.master_enabled.is_(True),
                                                              AutomationSettings.paused.is_(False))):
+            if not accessible(db, s.tenant_id):
+                continue
+            if named_only_mode(db, s.tenant_id):
+                continue
             for acc in eligible_accounts(db, s.tenant_id, own_schedule=True):
+                if acc.id in named_account_ids(db, s.tenant_id):
+                    continue
                 try:
                     if acc.next_sync_at is None:
                         acc.next_sync_at = compute_account_next(acc, s, now)
@@ -199,15 +230,31 @@ def tick() -> int:
                     acc.next_sync_at = None
         from app.integrations.finzola.gateway import schedule_tick
         schedule_tick(db, now)
+        from app.services.schedules import tick as schedule_named
+        schedule_named(db, now)
+        from app.services.balance_alerts import evaluate
+        for account in db.scalars(select(BankAccount).where(BankAccount.deleted_at.is_(None), BankAccount.is_demo.is_(False))):
+            if accessible(db, account.tenant_id):
+                evaluate(db, account, now)
+        from sqlalchemy.dialects.postgresql import insert
+        from app.models.identity import Organization
+        from app.models.system import SystemSetting
+        for tenant_id in db.scalars(select(Organization.id).where(Organization.deleted_at.is_(None))):
+            db.execute(insert(SystemSetting).values(id=uuid.uuid4(), tenant_id=tenant_id, key="scheduler_health",
+                value={"last_tick_at": now.isoformat()}, created_at=now, updated_at=now)
+                .on_conflict_do_update(index_elements=["tenant_id", "key"],
+                    set_={"value": {"last_tick_at": now.isoformat()}, "updated_at": now}))
         db.commit()
     return started
 
 
 class AutomationScheduler:
-    def __init__(self, interval_seconds: int = 30) -> None:
+    def __init__(self, interval_seconds: float | None = None) -> None:
+        if interval_seconds is None:
+            interval_seconds = get_settings().scheduler_tick_seconds
         self._sched = BackgroundScheduler(timezone="UTC")
         self._sched.add_job(self._safe_tick, "interval", seconds=interval_seconds, id="gbp-tick",
-                            max_instances=1, coalesce=True, next_run_time=datetime.now(UTC) + timedelta(seconds=3))
+                            max_instances=1, coalesce=True, next_run_time=datetime.now(UTC))
 
     @staticmethod
     def _safe_tick() -> None:

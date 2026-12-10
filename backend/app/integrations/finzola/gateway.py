@@ -175,8 +175,11 @@ def fetch_job(ctx):
 
 
 def schedule_tick(db, now):
+    from app.services.tenancy import accessible
     from app.models.automation import AutomationSettings
     for row in db.scalars(select(SystemSetting).where(SystemSetting.key == "finzola_gateway").with_for_update(skip_locked=True)):
+        if not accessible(db, row.tenant_id):
+            continue
         value = row.value
         master = db.scalar(select(AutomationSettings).where(AutomationSettings.tenant_id == row.tenant_id))
         if not master or not master.master_enabled or master.paused:

@@ -15,8 +15,10 @@ def money(v: Decimal | None) -> str | None:
 
 def user(u: User) -> dict[str, Any]:
     return {"id": str(u.id), "email": u.email, "full_name": u.full_name, "role": u.role.code,
-            "role_name": u.role.name, "is_active": u.is_active, "last_login_at": u.last_login_at,
-            "created_at": u.created_at, "permissions": sorted(p.code for p in u.role.permissions)}
+            "role_name": u.role.name, "is_active": u.is_active, "is_platform_admin": u.is_platform_admin, "last_login_at": u.last_login_at,
+            "created_at": u.created_at, "email_verified_at": u.email_verified_at,
+            "account_ids": (u.preferences or {}).get("account_ids"),
+            "permissions": sorted(({p.code for p in u.role.permissions} & set((u.preferences or {}).get("permissions") if (u.preferences or {}).get("permissions") is not None else [p.code for p in u.role.permissions])) - ({"settings:manage", "users:manage", "connections:manage", "audit:read"} if (u.preferences or {}).get("account_ids") is not None else set()))}
 
 
 def provider(p: BankProvider) -> dict[str, Any]:

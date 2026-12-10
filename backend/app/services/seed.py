@@ -39,6 +39,9 @@ def seed_reference_data(db: Session) -> None:
         role.permissions = [perms[p] for p in dict.fromkeys(spec["permissions"])]
 
     for spec in PROVIDER_CATALOGUE:
+        from app.core.config import get_settings
+        if spec.is_demo and not get_settings().demo_allowed:
+            continue
         prov = db.scalar(select(BankProvider).where(BankProvider.code == spec.code))
         values = dict(name=spec.name, provider_type=spec.provider_type, countries=spec.countries,
                       currencies=spec.currencies, capabilities=spec.capabilities, auth_method=spec.auth_method,
@@ -72,6 +75,8 @@ def seed_demo_institutions(db: Session) -> None:
 
 
 def bootstrap_tenant(db: Session, tenant_id: uuid.UUID) -> None:
+    from app.services.tenancy import attach_subscription
+    attach_subscription(db, tenant_id)
     ensure_default_categories(db, tenant_id)
     org = db.get(Organization, tenant_id)
     if db.scalar(select(AutomationSettings).where(AutomationSettings.tenant_id == tenant_id)) is None:

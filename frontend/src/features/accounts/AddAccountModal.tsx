@@ -18,8 +18,8 @@ const OTHER = '__other__';
  * Add bank account — country → bank → genuinely supported connection methods → details → automation.
  * After creation the user is taken to the account to authorise the connection.
  */
-export function AddAccountModal({ open, onClose, onCreated }: { open: boolean; onClose: () => void;
-  onCreated?: (a: Account) => void }) {
+export function AddAccountModal({ open, onClose, onCreated, initialCountry = '', initialInstitution = '' }: { open: boolean; onClose: () => void;
+  onCreated?: (a: Account) => void; initialCountry?: string; initialInstitution?: string }) {
   const qc = useQueryClient();
   const [country, setCountry] = useState('');
   const [instId, setInstId] = useState('');
@@ -42,6 +42,7 @@ export function AddAccountModal({ open, onClose, onCreated }: { open: boolean; o
     queryKey: ['bank-methods', country, instId, bankName], enabled: open && !!country && (!!inst || bankName.length >= 2),
     queryFn: () => institutionsApi.connectionMethods({ country, institution_id: inst?.id, bank_name: inst ? undefined : bankName }) });
 
+  useEffect(() => { if (open) { setCountry(initialCountry); setInstId(initialInstitution); } }, [open, initialCountry, initialInstitution]);
   useEffect(() => {
     if (!open) {
       setCountry(''); setInstId(''); setOtherName(''); setProvider(null); setErr(null); setScheduleMode('org');

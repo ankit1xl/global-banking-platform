@@ -16,12 +16,19 @@ from app.notifications.balance_template import balance_html
 
 def send_balance_email(ctx):
     db, job = ctx.db, ctx.job
+    from app.services.smtp import configuration
+    organisation_mail = configuration(db, job.tenant_id)
+    required = bool(job.payload.get("target_alert_required"))
+    if organisation_mail and not organisation_mail["enabled"] and required:
+        raise ConfigurationMissing("Organisation SMTP sending is disabled. Enable it in Settings to deliver mandatory target alerts.")
+    if organisation_mail and not organisation_mail["enabled"]:
+        return {"skipped": "Organisation email notifications disabled"}
     account = db.scalar(select(BankAccount).where(BankAccount.id == job.account_id,
         BankAccount.tenant_id == job.tenant_id, BankAccount.deleted_at.is_(None)))
     if account is None or account.is_demo or account.low_balance_threshold is None:
         return {"skipped": "Monitoring unavailable for this account"}
     monitoring = settings_for(db, account)
-    if not monitoring.email_enabled:
+    if not monitoring.email_enabled and not required:
         return {"skipped": "Email alerts disabled"}
     balance = db.scalar(select(AccountBalance).where(AccountBalance.id == uuid.UUID(job.payload["balance_id"]),
         AccountBalance.tenant_id == job.tenant_id, AccountBalance.account_id == account.id))
@@ -31,16 +38,22 @@ def send_balance_email(ctx):
     # Preserve the promise of previously queued warning-only jobs after this update.
     if job.job_type == "low_balance_email" and not below_target:
         return {"skipped": "Balance is no longer below the target"}
-    from app.balances.service import alert_balance
-    selected = alert_balance(db, account)
+    from app.balances.service import fresh_alert_balance
+    selected = fresh_alert_balance(db, account)
     if selected is None or selected.id != balance.id:
         return {"skipped": "A newer balance supersedes this alert"}
     recipients = list(dict.fromkeys(str(r) for r in monitoring.recipients))
+    if required and not recipients:
+        from app.services.monitoring import target_recipients
+        from app.models.automation import AutomationJob
+        run = db.get(AutomationJob, job.parent_job_id) if job.parent_job_id else None
+        user_id = run.created_by if run and run.tenant_id == account.tenant_id and run.account_id == account.id else None
+        recipients = target_recipients(db, account, user_id)
     if not recipients:
         raise ConfigurationMissing("No account-specific email recipient is configured")
     settings = mail_settings(db, account)
     if not settings.smtp_host or not settings.smtp_from:
-        raise ConfigurationMissing("Configure this account's sender SMTP settings to deliver balance alerts")
+        raise ConfigurationMissing("SMTP sender is missing. Configure organisation SMTP in Settings or this account's sender to deliver target alerts")
     ctx.progress(30, "Sending balance warning email" if below_target else "Sending balance report email")
     message = EmailMessage()
     message["Subject"] = "Bank account balance below target" if below_target else "Bank account balance report: target met"

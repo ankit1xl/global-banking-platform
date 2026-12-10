@@ -4,11 +4,19 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { Spinner } from '@/components/ui/primitives';
 import { Toaster } from '@/components/ui/layout';
 import { AppLayout } from '@/layouts/AppLayout';
+import { PlatformLayout } from '@/layouts/PlatformLayout';
 import { authApi } from '@/services/api';
 import { ApiError, refreshSession } from '@/services/http';
 import { useAuth } from '@/stores/auth';
 
 const Login = lazy(() => import('@/pages/Login'));
+const Register = lazy(() => import('@/pages/AccountAccess').then((m) => ({ default: m.Register })));
+const ForgotPassword = lazy(() => import('@/pages/AccountAccess').then((m) => ({ default: m.ForgotPassword })));
+const ResetPassword = lazy(() => import('@/pages/AccountAccess').then((m) => ({ default: m.ResetPassword })));
+const VerifyEmail = lazy(() => import('@/pages/AccountAccess').then((m) => ({ default: m.VerifyEmail })));
+const Profile = lazy(() => import('@/pages/Profile'));
+const SuperAdmin = lazy(() => import('@/pages/SuperAdmin'));
+const AcceptInvitation = lazy(() => import('@/pages/AcceptInvitation'));
 const Setup = lazy(() => import('@/pages/Setup'));
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Accounts = lazy(() => import('@/pages/Accounts'));
@@ -53,6 +61,7 @@ function useBootstrap() {
       try {
         const s = await authApi.setupStatus();
         if (cancelled) return;
+        queryClient.setQueryData(['public-brand'], s);
         setSetupRequired(s.setup_required);
         if (s.setup_required) { clear(); return; }
         if (useAuth.getState().status === 'unknown' && !(await refreshSession())) clear();
@@ -75,15 +84,26 @@ function Protected({ children }: { children: ReactNode }) {
 
 function Routed() {
   const { status, setupRequired } = useBootstrap();
+  const platformAdmin = useAuth((s) => s.user?.is_platform_admin);
   if (setupRequired === null || (status === 'unknown' && !setupRequired)) return <FullScreenLoader />;
   return (
     <Suspense fallback={<FullScreenLoader />}>
       <Routes>
+        <Route path="/register" element={status === 'authenticated' ? <Navigate to="/profile" replace /> : <Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/accept-invitation" element={<AcceptInvitation />} />
         <Route path="/setup" element={setupRequired ? <Setup /> : <Navigate to="/login" replace />} />
         <Route path="/login" element={setupRequired ? <Navigate to="/setup" replace />
-          : status === 'authenticated' ? <Navigate to="/" replace /> : <Login />} />
-        <Route element={setupRequired ? <Navigate to="/setup" replace /> : <Protected><AppLayout /></Protected>}>
+          : status === 'authenticated' ? <Navigate to={platformAdmin ? '/super-admin' : '/'} replace /> : <Login />} />
+        <Route element={<Protected><PlatformLayout /></Protected>}>
+          <Route path="super-admin" element={<SuperAdmin />} />
+          <Route path="super-admin/profile" element={<Profile />} />
+        </Route>
+        <Route element={setupRequired ? <Navigate to="/setup" replace /> : <Protected>{platformAdmin ? <Navigate to="/super-admin" replace /> : <AppLayout />}</Protected>}>
           <Route index element={<Dashboard />} />
+          <Route path="profile" element={<Profile />} />
           <Route path="accounts" element={<Accounts />} />
           <Route path="accounts/:id" element={<AccountDetail />} />
           <Route path="institutions" element={<Institutions />} />

@@ -7,7 +7,7 @@ from app.models.statements import Statement
 from app.models.system import SystemSetting
 from app.integrations.base.adapter import UserActionRequired
 from app.services.monitoring import settings_for
-from app.balances.service import alert_balance, check_low_balance
+from app.balances.service import fresh_alert_balance, check_low_balance
 from app.statements.storage import resolve, sha256_bytes
 
 
@@ -68,21 +68,23 @@ def wait_for_completion(ctx,account,timeout,wait=None):
 
         monitoring=settings_for(db,account)
         email_status='disabled'
-        if ready and monitoring.email_enabled:
-            selected=alert_balance(db,account)
-            email=None
-            if selected:
+        if ready and (monitoring.email_enabled or account.low_balance_threshold is not None):
+            selected=fresh_alert_balance(db,account)
+            if selected and (account.low_balance_threshold is None or selected.amount >= account.low_balance_threshold):
+                email_status='not_required'
+            else:
+                token=str((job.payload or {}).get("balance_email_run_key") or job.run_id or job.id)
+                key=f"balance-run:{account.id}:{token}"
                 email=db.scalar(select(AutomationJob).where(AutomationJob.tenant_id==job.tenant_id,
-                    AutomationJob.account_id==account.id,AutomationJob.job_type.in_(('balance_email','low_balance_email')),
-                    AutomationJob.payload['balance_id'].astext==str(selected.id)).order_by(AutomationJob.created_at.desc())
+                    AutomationJob.account_id==account.id,AutomationJob.idempotency_key==key)
                     .execution_options(populate_existing=True).limit(1))
-                if email is None:
-                    check_low_balance(db,account)
+                if email is None and selected:
+                    email=check_low_balance(db,account,run_job_id=job.id)
                     db.commit()
-            ready=email is not None and email.status=='succeeded' and (email.result or {}).get('email_sent') is True
-            email_status='accepted' if ready else 'pending'
-            reason=('Email failed. Review this account SMTP settings and retry its email job; browser stays open.'
-                if email and email.status=='failed' else 'Screenshot saved. Waiting for actual balance email acceptance; browser stays open.')
+                ready=email is not None and email.status=='succeeded' and (email.result or {}).get('email_sent') is True
+                email_status='accepted' if ready else 'pending'
+                reason=('Email failed. Review this account SMTP settings and retry its email job; browser stays open.'
+                    if email and email.status=='failed' else 'Screenshot saved. Waiting for this run balance email acceptance; browser stays open.')
         if ready:
             ctx.progress(97,'Screenshot, statement checks and enabled email delivery verified; bank browser can close')
             db.commit()

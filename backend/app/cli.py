@@ -19,11 +19,20 @@ from app.database.session import session_scope
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="gbp")
-    parser.add_argument("command", choices=["seed", "worker", "scheduler-tick", "drain", "recover"])
+    parser.add_argument("command", choices=["seed", "worker", "scheduler-tick", "drain", "recover", "create-platform-admin"])
+    parser.add_argument("--email")
+    parser.add_argument("--name", default="Platform Administrator")
     args = parser.parse_args()
     configure_logging()
     get_settings().validate_for_startup()
-    if args.command == "seed":
+    if args.command == "create-platform-admin":
+        from app.services.platform_admin import create
+        if not args.email:
+            parser.error("--email is required for create-platform-admin")
+        with session_scope() as db:
+            password = create(db, args.email, args.name)
+        print(f"Super Admin login: {args.email}\nInitial password: {password}\nChange it in My profile after signing in.")
+    elif args.command == "seed":
         from app.services.seed import seed_demo_institutions, seed_reference_data
         with session_scope() as db:
             seed_reference_data(db)

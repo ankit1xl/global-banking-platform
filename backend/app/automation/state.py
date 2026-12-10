@@ -83,6 +83,24 @@ def views_for(db, tenant_id, accounts: list[BankAccount]) -> dict[Any, dict[str,
         else:
             view = AutomationView("ready", "Saved bank login is ready. Run now opens the visible browser; statement retrieval depends on the reviewed bank profile.", None, None, None)
         result[account.id] = view.as_dict()
+    from app.models.schedules import Schedule, ScheduleAccount
+    rows = db.execute(select(ScheduleAccount.account_id, Schedule).join(Schedule, Schedule.id == ScheduleAccount.schedule_id)
+        .where(Schedule.tenant_id == tenant_id, Schedule.kind == "automation", ScheduleAccount.account_id.in_(ids)))
+    named = {}
+    for aid, schedule in rows:
+        named.setdefault(aid, []).append(schedule)
+    for aid, schedules in named.items():
+        active = [s.next_run_at for s in schedules if s.enabled and not s.paused and s.next_run_at]
+        result[aid]["next_sync_at"] = min(active) if active and settings and settings.master_enabled and not settings.paused else None
+    from app.scheduler.scheduler import named_only_mode
+    if named_only_mode(db, tenant_id):
+        for account in accounts:
+            plans = named.get(account.id, [])
+            active = [s.next_run_at for s in plans if s.enabled and not s.paused and s.next_run_at]
+            enabled = bool(settings and settings.master_enabled and not settings.paused and account.automation_enabled and not account.automation_paused)
+            result[account.id]["next_sync_at"] = min(active) if active and enabled else None
+            if not result[account.id]["next_sync_at"] and result[account.id]["status"] in ("scheduled", "ready", "paused"):
+                result[account.id].update(status="ready", reason="Automatic checks are stopped. Save a schedule in Automation, then click Start when ready.")
     return result
 
 

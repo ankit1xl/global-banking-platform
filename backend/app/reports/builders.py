@@ -40,6 +40,7 @@ REPORT_TYPES = {
     "balances": "Balance report", "credit_debit": "Credit / debit report",
     "reconciliation": "Reconciliation report", "failed_automation": "Failed automation report",
     "missing_statements": "Missing statement report", "currency": "Currency report",
+    "duplicates": "Duplicate transactions report", "balance_alerts": "Balance threshold alert report",
 }
 
 
@@ -64,6 +65,8 @@ def _accounts(db: Session, tenant_id: uuid.UUID, p: dict[str, Any]) -> list[Bank
     q = select(BankAccount).where(BankAccount.tenant_id == tenant_id, BankAccount.deleted_at.is_(None))
     if p.get("account_id"):
         q = q.where(BankAccount.id == uuid.UUID(str(p["account_id"])))
+    if p.get("account_ids"):
+        q = q.where(BankAccount.id.in_([uuid.UUID(str(a)) for a in p["account_ids"]]))
     if p.get("institution_id"):
         q = q.where(BankAccount.institution_id == uuid.UUID(str(p["institution_id"])))
     return list(db.scalars(q.order_by(BankAccount.nickname)))
@@ -112,9 +115,13 @@ def _balances_section(db: Session, tenant_id: uuid.UUID, accounts: list[BankAcco
                      primary.source if primary else None, _f(conv),
                      f"{rate['rate']} ({rate['rate_date']})" if rate else ("—" if a.currency == reporting else
                                                                           "no rate"),
-                     "DEMO" if a.is_demo else "Live"])
+                     "DEMO" if a.is_demo else "Live", _f(d["statement_opening"].amount) if "statement_opening" in d else None,
+                     a.institution.name, a.account_number_masked,
+                     a.last_successful_sync_at.isoformat() if a.last_successful_sync_at else "Not synced",
+                     a.last_sync_error or a.connection_health])
     return Section("Balances", ["Account", "Currency", "Available", "Ledger", "Current", "Statement closing",
-                                "As of", "Source", f"In {reporting}", "FX rate", "Data"], rows)
+                                "As of", "Source", f"In {reporting}", "FX rate", "Data", "Statement opening",
+                                "Bank", "Masked account", "Last successful sync", "Sync status"], rows)
 
 
 def _transactions_section(db: Session, accounts: list[BankAccount], start: date, end: date,
@@ -198,11 +205,27 @@ def build(db: Session, tenant_id: uuid.UUID, report_type: str, p: dict[str, Any]
             ReconciliationException.status == "open").limit(5000)).all() if sess else []
         data.sections.append(Section("Open exceptions", ["Type", "Severity", "Amount", "Message"],
                                      [[e.exception_type, e.severity, _f(e.amount), e.message] for e in exc]))
+    elif report_type == "duplicates":
+        names = {a.id: a.nickname for a in accounts}
+        rows = db.scalars(select(Transaction).where(Transaction.tenant_id == tenant_id,
+            Transaction.account_id.in_(list(names)), Transaction.duplicate_suspect.is_(True),
+            Transaction.booking_date.between(start, end)).order_by(Transaction.booking_date).limit(10000))
+        data.sections.append(Section("Suspected duplicates — review required", ["Account", "Date", "Description", "Debit", "Credit", "Currency"],
+            [[names[t.account_id], t.booking_date, t.description, _f(t.debit), _f(t.credit), t.currency] for t in rows]))
+    elif report_type == "balance_alerts":
+        from app.models.schedules import BalanceAlert
+        names = {a.id: a.nickname for a in accounts}
+        rows = db.scalars(select(BalanceAlert).where(BalanceAlert.tenant_id == tenant_id,
+            BalanceAlert.account_id.in_(list(names)), BalanceAlert.created_at >= datetime.combine(start, datetime.min.time(), UTC),
+            BalanceAlert.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time(), UTC)))
+        data.sections.append(Section("Balance alerts", ["Account", "Type", "Threshold", "Verified balance", "Recorded at", "Resolved at"],
+            [[names[a.account_id], a.alert_type, _f(a.threshold), _f(a.amount), a.created_at.isoformat(), a.resolved_at.isoformat() if a.resolved_at else None] for a in rows]))
     elif report_type == "failed_automation":
-        names = {a.id: a.nickname for a in _accounts(db, tenant_id, {})}
+        names = {a.id: a.nickname for a in accounts}
         jobs = db.scalars(select(AutomationJob).where(
-            AutomationJob.tenant_id == tenant_id, AutomationJob.status.in_(("failed", "awaiting_user")),
-            AutomationJob.created_at >= datetime.combine(start, datetime.min.time(), UTC))
+            AutomationJob.tenant_id == tenant_id, AutomationJob.account_id.in_(list(names)), AutomationJob.status.in_(("failed", "awaiting_user")),
+            AutomationJob.created_at >= datetime.combine(start, datetime.min.time(), UTC),
+            AutomationJob.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time(), UTC))
             .order_by(AutomationJob.created_at.desc())).all()
         data.sections.append(Section("Failed and blocked jobs", ["Created", "Job", "Account", "Status", "Attempts",
                                                                  "Error code", "Error"],

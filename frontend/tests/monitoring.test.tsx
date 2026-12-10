@@ -86,7 +86,7 @@ describe('Account monitoring', () => {
     await user.clear(wait);
     await user.type(wait, '120');
     await user.type(screen.getByLabelText(/alert email recipients/i), 'first@example.com, second@example.com');
-    await user.click(screen.getByRole('checkbox', { name: /email each new verified balance/i }));
+    await user.click(screen.getByRole('checkbox', { name: /email every completed automation run/i }));
     await user.click(screen.getByRole('button', { name: /save monitoring/i }));
     await waitFor(() => expect(saved).toMatchObject({ low_balance_threshold: '5000', verification_wait_seconds: 120,
       email_enabled: true, recipients: ['first@example.com', 'second@example.com'] }));

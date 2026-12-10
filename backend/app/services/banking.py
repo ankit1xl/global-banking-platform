@@ -46,6 +46,8 @@ def visible_institution(db: Session, tenant_id: uuid.UUID, institution_id: uuid.
 
 
 def create_account(db: Session, p: Principal, body: AccountCreate) -> BankAccount:
+    from app.services.tenancy import capacity
+    capacity(db, p.tenant_id, "banks")
     inst = visible_institution(db, p.tenant_id, body.institution_id)
     prov = inst.provider
     if body.connection_provider and body.connection_provider != prov.code:
@@ -101,6 +103,39 @@ def create_account(db: Session, p: Principal, body: AccountCreate) -> BankAccoun
 def update_account(db: Session, p: Principal, account_id: uuid.UUID, body: AccountUpdate) -> BankAccount:
     a = get_account(db, p.tenant_id, account_id)
     changes = body.model_dump(exclude_unset=True)
+    for field in ("nickname", "account_type", "currency", "country_code", "institution_id", "account_number"):
+        if field in changes and changes[field] is None:
+            raise ValidationFailed(f"{field} cannot be empty")
+    if changes.get("institution_id"):
+        institution = db.scalar(select(Institution).where(Institution.id == changes["institution_id"]))
+        if institution is None or (institution.tenant_id is not None and institution.tenant_id != p.tenant_id):
+            raise ValidationFailed("Bank is not available to this organisation")
+        if a.connection and institution.provider_id != a.connection.provider_id:
+            raise ValidationFailed("Changing bank cannot change the existing connection provider; connect a separate bank account instead")
+        if a.connection and institution.id != a.institution_id:
+            table = BankAccount.__table__
+            if db.scalar(select(table.c.id).where(table.c.tenant_id == p.tenant_id,
+                table.c.connection_id == a.connection_id, table.c.id != a.id, table.c.deleted_at.is_(None)).limit(1)):
+                raise ValidationFailed("The bank cannot change on an account that shares its connection with other accounts")
+        if a.connection:
+            a.connection.institution_id = institution.id
+    target_bank = visible_institution(db, p.tenant_id, changes.get("institution_id", a.institution_id))
+    if changes.get("country_code", a.country_code) != target_bank.country_code:
+        raise ValidationFailed("Account country must match the selected bank")
+    if changes.get("currency") and changes["currency"] != a.currency:
+        from app.models.transactions import Transaction
+        from app.models.banking import AccountBalance
+        if db.scalar(select(Transaction.id).where(Transaction.account_id == a.id).limit(1)) or db.scalar(select(AccountBalance.id).where(AccountBalance.account_id == a.id).limit(1)):
+            raise ValidationFailed("Currency cannot change after balances or transactions have been recorded")
+    if changes.get("account_number"):
+        number = changes.pop("account_number")
+        digest = keyed_hash(number.replace(" ", "").upper())
+        if db.scalar(select(BankAccount.id).where(BankAccount.tenant_id == p.tenant_id, BankAccount.id != a.id,
+            BankAccount.account_number_hash == digest)):
+            raise Conflict("An account with this number already exists")
+        a.account_number_encrypted = encrypt_str(number, str(p.tenant_id))
+        a.account_number_hash = digest
+        a.account_number_masked = mask_account_number(number)
     if changes.get("sync_schedule"):
         validate_cron(changes["sync_schedule"])
     if "sync_schedule" in changes and not changes["sync_schedule"]:
@@ -119,9 +154,22 @@ def update_account(db: Session, p: Principal, account_id: uuid.UUID, body: Accou
 
 def delete_account(db: Session, p: Principal, account_id: uuid.UUID) -> None:
     a = get_account(db, p.tenant_id, account_id)
+    from app.models.automation import AutomationJob
+    if db.scalar(select(AutomationJob.id).where(AutomationJob.account_id == a.id,
+        AutomationJob.status.in_(("queued", "running", "retry_scheduled", "awaiting_user"))).limit(1)):
+        raise Conflict("Cancel active account jobs before deleting this account")
+    from app.models.schedules import Schedule, ScheduleAccount
+    if db.scalar(select(Schedule.id).join(ScheduleAccount, ScheduleAccount.schedule_id == Schedule.id)
+        .where(ScheduleAccount.account_id == a.id, Schedule.tenant_id == p.tenant_id, Schedule.enabled.is_(True)).limit(1)):
+        raise Conflict("Disable or edit the account's active automation/report schedules before deleting it")
     a.deleted_at = datetime.now(UTC)
     a.automation_enabled = False
-    if a.connection:
+    # Dependency checks include inaccessible sibling accounts without exposing their data.
+    account_table = BankAccount.__table__
+    siblings = db.scalar(select(account_table.c.id).where(account_table.c.tenant_id == p.tenant_id,
+        account_table.c.connection_id == a.connection_id, account_table.c.id != a.id,
+        account_table.c.deleted_at.is_(None)).limit(1)) if a.connection_id else None
+    if a.connection and not siblings:
         disconnect(db, p, a.connection.id, remote=True)
     audit(db, action="account.delete", tenant_id=p.tenant_id, actor_user_id=p.user_id, entity_type="bank_account",
           entity_id=a.id, ip=p.ip)

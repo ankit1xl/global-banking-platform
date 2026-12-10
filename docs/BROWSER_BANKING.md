@@ -1,5 +1,7 @@
 # Dynamic bank browser connections
 
+> **10 December 2026 security update:** browser connections save only an encrypted Customer ID/User ID. Bank password storage is rejected; migration removes legacy saved bank passwords. Enter passwords, PINs and OTPs only on the official bank website/app. References below to saved-password authentication describe the older implementation. Current schedule, SMTP and alert setup is documented in [Implementation status](IMPLEMENTATION_STATUS.md#december-scheduling-email-and-access-update).
+
 ## Architecture audit and change
 
 The existing application uses React/Vite, FastAPI/SQLAlchemy, PostgreSQL, a durable PostgreSQL

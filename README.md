@@ -1,5 +1,7 @@
 # Meridian — Global Banking Intelligence & Automation Platform
 
+SaaS tenant and platform management: [Super Admin guide](docs/SUPER_ADMIN.md).
+
 **Set up once → switch automation on → bank data is collected, statements are extracted, balances are
 monitored, accounts are reconciled and reports are produced every day.**
 
@@ -17,7 +19,7 @@ transfers funds or changes bank accounts.
 
 For local bank website sessions without bank API keys, use `scripts\start-browser.cmd` after building
 the frontend. Bank-specific retrieval requires reviewed permission and selectors; the included HDFC
-profile supports optional encrypted saved-login submission through **Save bank login → Authenticate**;
+profile supports an encrypted Customer ID with authentication completed in the official bank window;
 its statement retrieval is still unverified. OTP/CAPTCHA remain user steps. See [Dynamic browser banking](docs/BROWSER_BANKING.md)
 for capabilities, setup, migration and account preservation details.
 
@@ -86,3 +88,7 @@ Browser implementation audit, changed files, verified capabilities and Windows c
 ## Finzola integration
 
 Open **Finzola** in the sidebar or `/integrations/finzola` for gateway import, account mapping, reviewed bank comparison, organization destinations and acknowledged delivery tracking. The integration uses this project's existing PostgreSQL queue and reconciliation engine. External keys are configured through the UI; live provider compatibility remains unverified until configured and tested. See [the implementation and setup guide](docs/FINZOLA.md).
+
+## SaaS account access
+
+Public registration, email verification, password recovery and a personal profile are implemented. See [SaaS account access](docs/SAAS_ACCOUNT_ACCESS.md) for platform SMTP, trusted public URLs, migrations and deployment limits.

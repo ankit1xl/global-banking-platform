@@ -105,6 +105,6 @@ describe('Dashboard', () => {
     mockFetch({ '/analytics': () => ({ ...summary, total_accounts: 0, demo_accounts: 0 }) });
     renderWithProviders(<Dashboard />);
     expect(await screen.findByText('No bank accounts yet')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Load demo environment/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Load demo environment/ })).not.toBeInTheDocument();
   });
 });

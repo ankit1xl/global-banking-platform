@@ -35,13 +35,18 @@ export const browserBankingApi = {
 };
 
 export const authApi = {
-  setupStatus: () => request<{ setup_required: boolean; demo_allowed: boolean; environment: string }>('/auth/setup-status'),
+  setupStatus: () => request<{ setup_required: boolean; demo_allowed: boolean; environment: string; brand_name?: string; support_email?: string }>('/auth/setup-status'),
   setup: (b: { organisation: string; full_name: string; email: string; password: string; reporting_currency: string;
     timezone: string; country_code?: string }) => request<TokenResponse>('/auth/setup', { method: 'POST', body: b }),
   login: (email: string, password: string) =>
     request<TokenResponse>('/auth/login', { method: 'POST', body: { email, password } }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
-  me: () => request<{ user: User }>('/auth/me'),
+  me: () => request<{ user: User; tenant_id?: string; organisation?: { id: string; name: string; timezone: string; reporting_currency: string; country_code: string | null } }>('/auth/me'),
+  register: (body: { organisation: string; full_name: string; email: string; password: string; reporting_currency: string; timezone: string; country_code?: string }) => request<{ message: string }>('/auth/register', { method: 'POST', body }),
+  forgotPassword: (email: string) => request<{ message: string }>('/auth/forgot-password', { method: 'POST', body: { email } }),
+  resendVerification: (email: string) => request<{ message: string }>('/auth/resend-verification', { method: 'POST', body: { email } }),
+  verifyEmail: (token: string) => request<{ message: string }>('/auth/verify-email', { method: 'POST', body: { token } }),
+  resetPassword: (token: string, password: string) => request<{ message: string }>('/auth/reset-password', { method: 'POST', body: { token, password } }),
   changePassword: (current_password: string, new_password: string) =>
     request<void>('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
 };
@@ -118,7 +123,7 @@ export interface AccountBalances {
 }
 
 export const balancesApi = {
-  latest: (includeDemo = true, archived = false) => request<AccountBalances[]>('/balances', {query:{include_demo:includeDemo,archived}}),
+  latest: (includeDemo = false, archived = false) => request<AccountBalances[]>('/balances', {query:{include_demo:includeDemo,archived}}),
   history: (id: string, q: Q = {}) => request<Balance[]>(`/balances/${id}/history`, { query: q }),
   rates: () => request<{ id: string; base_currency: string; quote_currency: string; rate: string; rate_date: string;
     source: string }[]>('/balances/exchange-rates'),
@@ -196,14 +201,14 @@ export const automationApi = {
 };
 
 export const analyticsApi = {
-  summary: (currency?: string, includeDemo = true) => request<Summary>('/analytics/summary', {query:{currency,include_demo:includeDemo}}),
-  balanceHistory: (days = 90, currency?: string, includeDemo = true) => request<Series<{ date: string; balance: number }>>('/analytics/balance-history', { query: { days, currency,include_demo:includeDemo } }),
-  cashFlow: (days = 30, currency?: string, includeDemo = true) =>
+  summary: (currency?: string, includeDemo = false) => request<Summary>('/analytics/summary', {query:{currency,include_demo:includeDemo}}),
+  balanceHistory: (days = 90, currency?: string, includeDemo = false) => request<Series<{ date: string; balance: number }>>('/analytics/balance-history', { query: { days, currency,include_demo:includeDemo } }),
+  cashFlow: (days = 30, currency?: string, includeDemo = false) =>
     request<Series<{ date: string; inflow: number; outflow: number; net: number }>>('/analytics/cash-flow', { query: { days, currency,include_demo:includeDemo } }),
-  monthly: (months = 12, currency?: string, includeDemo = true) =>
+  monthly: (months = 12, currency?: string, includeDemo = false) =>
     request<Series<{ month: string; credits: number; debits: number; count: number }>>('/analytics/monthly', { query: { months, currency,include_demo:includeDemo } }),
-  distributions: (currency?: string, includeDemo = true) => request<Distributions>('/analytics/distributions', {query:{currency,include_demo:includeDemo}}),
-  reconPerformance: (weeks = 12, includeDemo = true) => request<Series<{ week: string; sessions: number; matched: number; bank: number;
+  distributions: (currency?: string, includeDemo = false) => request<Distributions>('/analytics/distributions', {query:{currency,include_demo:includeDemo}}),
+  reconPerformance: (weeks = 12, includeDemo = false) => request<Series<{ week: string; sessions: number; matched: number; bank: number;
     exceptions: number; match_rate: number | null }>>('/analytics/reconciliation-performance', { query: { weeks,include_demo:includeDemo } }),
 };
 

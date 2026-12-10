@@ -633,35 +633,49 @@ def test_native_chromium_redirects_are_guarded_before_network_transmission(monke
                 browser.close()
 
 
-def save_hdfc_login(client, account, customer="SYNTHETIC-USER", password="SYNTHETIC-PASSWORD"):
+def save_hdfc_login(client, account, customer="SYNTHETIC-USER", password=None):
     body = {"profile_key": "hdfc_bank", "customer_id": customer}
     if password is not None:
         body["password"] = password
     return client.put(f"/api/v1/accounts/{account['id']}/browser/credentials", json=body)
 
 
+def test_bank_dns_failure_is_not_marked_as_an_unsafe_profile(monkeypatch):
+    from types import SimpleNamespace
+    from app.integrations.banks import browser_engine
+    monkeypatch.setattr(browser_engine, 'get_settings', lambda: SimpleNamespace(browser_automation_enabled=True))
+    def unavailable(*args, **kwargs):
+        raise OSError('network unavailable')
+    monkeypatch.setattr(browser_engine, 'validate_url', unavailable)
+    with pytest.raises(browser_engine.BankNetworkUnavailable) as failure:
+        browser_engine.retrieve(HDFC, customer_id='', masked_number='••••1234',
+            date_from=date(2026, 1, 1), date_to=date(2026, 1, 2), progress=lambda *_: None, login_only=True)
+    assert not isinstance(failure.value, browser_engine.ProfileReviewRequired)
+
+
 def test_saved_login_is_encrypted_and_never_returned(client, owner):
     account = _hdfc_manual_account(client)
     result = save_hdfc_login(client, account)
     assert result.status_code == 200, result.text
-    assert result.json() == {"saved": True, "has_customer_id": True, "has_password": True}
+    assert result.json() == {"saved": True, "has_customer_id": True, "has_password": False}
     status = client.get(f"/api/v1/accounts/{account['id']}/browser")
-    assert status.json()["has_password"] is True
+    assert status.json()["has_password"] is False
     assert "SYNTHETIC-PASSWORD" not in status.text
     assert "SYNTHETIC-USER" not in status.text
     with session_scope() as db:
         row = db.get(BankAccount, uuid.UUID(account["id"]))
         assert "SYNTHETIC-PASSWORD" not in row.browser_identifier_encrypted
         creds = decrypt_json(row.browser_identifier_encrypted, str(row.tenant_id))
-        assert creds["password"] == "SYNTHETIC-PASSWORD"
+        assert "password" not in creds
+        assert creds["customer_id"] == "SYNTHETIC-USER"
         assert creds["scope"] == HDFC.credential_scope
         assert row.connection.provider.code == "manual_upload"
 
 
-def test_saved_password_is_preserved_only_for_same_customer(client, owner):
+def test_bank_password_storage_is_rejected_for_every_customer(client, owner):
     account = _hdfc_manual_account(client)
-    assert save_hdfc_login(client, account).json()["has_password"]
-    assert save_hdfc_login(client, account, password=None).json()["has_password"]
+    assert save_hdfc_login(client, account, password="SYNTHETIC-PASSWORD").status_code == 422
+    assert save_hdfc_login(client, account, password=None).json()["has_password"] is False
     changed = save_hdfc_login(client, account, customer="DIFFERENT-USER", password=None)
     assert changed.status_code == 200 and not changed.json()["has_password"]
 
@@ -702,7 +716,7 @@ def test_profile_domain_change_cannot_reuse_saved_password(client, owner, browse
     assert not client.get(f"/api/v1/accounts/{account['id']}/browser").json()["has_password"]
 
 
-def test_worker_uses_password_only_for_requested_authentication(client, owner, browser_enabled, monkeypatch):
+def test_worker_never_loads_a_bank_password_for_authentication(client, owner, browser_enabled, monkeypatch):
     account = _hdfc_manual_account(client)
     save_hdfc_login(client, account)
     calls = []
@@ -713,7 +727,7 @@ def test_worker_uses_password_only_for_requested_authentication(client, owner, b
     assert calls[-1]["password"] == ""
     client.post(url, json={"profile_key": "hdfc_bank", "login_only": True, "authenticate": True})
     run_pending_once()
-    assert calls[-1]["password"] == "SYNTHETIC-PASSWORD"
+    assert calls[-1]["password"] == ""
 
 
 @pytest.mark.parametrize('saved', [False, True])
@@ -751,9 +765,8 @@ def test_qr_login_rejects_password_submission_and_switching_an_active_session(cl
     'Click here to Scan QR Code. It’s secure & fast', 'Login via QR Code'])
 def test_hdfc_qr_option_is_selected_once_on_the_official_page(monkeypatch, label):
     from app.integrations.banks import browser_engine
-    from playwright.sync_api import TimeoutError
     page = Mock(url='https://now.hdfc.bank.in/auth/login')
-    page.get_by_role.return_value.and_.return_value.wait_for.side_effect = TimeoutError('No card in this variant')
+    page.get_by_role.return_value.and_.return_value.count.return_value = 0
     target = page.get_by_text.return_value.and_.return_value
     target.count.return_value = 1
     target.inner_text.return_value = label
@@ -774,13 +787,14 @@ def test_changed_or_ambiguous_qr_option_stays_open_for_manual_selection(monkeypa
     from playwright.sync_api import TimeoutError
     from app.integrations.banks import browser_engine
     page = Mock(url='https://now.hdfc.bank.in/auth/login')
-    page.get_by_role.return_value.and_.return_value.wait_for.side_effect = TimeoutError('No card in this variant')
+    page.get_by_role.return_value.and_.return_value.count.return_value = 0
     target = page.get_by_text.return_value.and_.return_value
-    target.wait_for.side_effect = TimeoutError('Synthetic missing option')
+    page.get_by_role.return_value.and_.return_value.or_.return_value.first.wait_for.side_effect = TimeoutError('Synthetic missing option')
     assert browser_engine.open_bank_qr_login(page, HDFC) is False
     target.click.assert_not_called()
     page.close.assert_not_called()
-    target.wait_for.side_effect = None
+    page.get_by_role.return_value.and_.return_value.or_.return_value.first.wait_for.side_effect = None
+    page.get_by_role.return_value.and_.return_value.count.return_value = 0
     target.count.return_value = 2
     assert browser_engine.open_bank_qr_login(page, HDFC) is False
     target.click.assert_not_called()
@@ -808,9 +822,8 @@ def test_run_now_remembers_qr_mode_without_requiring_saved_password(client, owne
 
 def test_qr_option_refuses_unreviewed_domain(monkeypatch):
     from app.integrations.banks import browser_engine
-    from playwright.sync_api import TimeoutError
     page = Mock(url='https://unreviewed.example/login')
-    page.get_by_role.return_value.and_.return_value.wait_for.side_effect = TimeoutError('No card in this variant')
+    page.get_by_role.return_value.and_.return_value.count.return_value = 0
     target = page.get_by_text.return_value.and_.return_value
     target.count.return_value = 1
     monkeypatch.setattr(browser_engine, 'validate_url', Mock(side_effect=ValueError('Wrong bank domain')))
@@ -910,7 +923,7 @@ def test_automation_run_now_uses_saved_login_instead_of_statement_upload(client,
         assert job.job_type == "open_bank_login" and job.payload["authenticate"] is True
     run_pending_once()
     assert len(calls) == 1
-    assert calls[0]["password"] == "SYNTHETIC-PASSWORD"
+    assert calls[0]["password"] == ""
     current = client.get(f"/api/v1/accounts/{account['id']}").json()
     assert current["last_successful_sync_at"] is None
     assert current["automation"]["status"] == "ready"
@@ -974,7 +987,7 @@ def test_manual_run_now_opens_saved_bank_even_when_schedules_are_paused(client, 
     assert result.json()["jobs_started"] == 1
     assert result.json()["message"] == "1 bank browser login(s) queued"
     run_pending_once()
-    assert len(calls) == 1 and calls[0]["password"] == "SYNTHETIC-PASSWORD"
+    assert len(calls) == 1 and calls[0]["password"] == ""
     current = client.get(f"/api/v1/accounts/{account['id']}").json()
     assert current["automation_paused"] == account_paused
     assert current["automation_enabled"] == (not disabled)

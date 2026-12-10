@@ -141,6 +141,17 @@ def summary(db: Session, tenant_id: uuid.UUID, currency: str | None = None, incl
     recon = dict(db.execute(select(Transaction.reconciliation_status, func.count())
                             .where(Transaction.tenant_id == tenant_id, Transaction.is_demo.is_(False) if not include_demo else True).group_by(Transaction.reconciliation_status)).all())
     s = db.scalar(select(AutomationSettings).where(AutomationSettings.tenant_id == tenant_id))
+    next_run_at = s.next_run_at if s else None
+    last_run_at = s.last_run_at if s else None
+    from app.scheduler.scheduler import named_only_mode
+    if named_only_mode(db, tenant_id):
+        from app.models.schedules import Schedule, ScheduleAccount
+        next_run_at = db.scalar(select(func.min(Schedule.next_run_at)).join(ScheduleAccount, ScheduleAccount.schedule_id == Schedule.id)
+            .join(BankAccount, BankAccount.id == ScheduleAccount.account_id).where(Schedule.tenant_id == tenant_id,
+                Schedule.kind == "automation", Schedule.enabled.is_(True), Schedule.paused.is_(False),
+                BankAccount.deleted_at.is_(None), BankAccount.automation_enabled.is_(True), BankAccount.automation_paused.is_(False))) if s and s.master_enabled and not s.paused else None
+        last_run_at = db.scalar(select(func.max(AutomationJob.started_at)).where(AutomationJob.tenant_id == tenant_id,
+            AutomationJob.job_type.in_(("collect_account", "open_bank_login")), AutomationJob.account_id.in_(acc_ids)))
     jobs24 = dict(db.execute(select(AutomationJob.status, func.count()).where(
         AutomationJob.tenant_id == tenant_id, AutomationJob.created_at >= datetime.now(UTC) - timedelta(hours=24))
         .group_by(AutomationJob.status)).all())
@@ -168,7 +179,7 @@ def summary(db: Session, tenant_id: uuid.UUID, currency: str | None = None, incl
                            "sessions_with_exceptions": sum(1 for x in last_recon
                                                            if x.status == "completed_with_exceptions")},
         "automation": {"master_enabled": bool(s and s.master_enabled), "paused": bool(s and s.paused),
-                       "next_run_at": s.next_run_at if s else None, "last_run_at": s.last_run_at if s else None,
+                       "next_run_at": next_run_at, "last_run_at": last_run_at,
                        "jobs_24h": jobs24},
         "failed_connections": [{"id": str(c.id), "institution": c.institution.name, "status": c.status,
                                 "last_error": c.last_error} for c in failed_conns],

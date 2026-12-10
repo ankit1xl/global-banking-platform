@@ -1,15 +1,17 @@
+import { StatementScreenshots } from '@/features/statements/StatementScreenshots';
+import { EditAccountModal } from '@/features/accounts/EditAccountModal';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, History, Pencil, PlugZap, RefreshCw, Settings2, ShieldCheck, Trash2, Unplug, Upload, Zap } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Button, Card, CardHeader, DemoBadge, Field, Input, Select, StatusBadge } from '@/components/ui/primitives';
+import { Button, Card, CardHeader, DemoBadge, Field, Select, StatusBadge } from '@/components/ui/primitives';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
 import { AutomationActions, AutomationSummary } from '@/features/accounts/AutomationControls';
 import { MonitoringControls } from '@/features/accounts/MonitoringControls';
 import { BankObservation } from '@/features/accounts/BankObservation';
 import { AutomaticBankChecks } from '@/features/accounts/AutomaticBankChecks';
 import { ConnectionSetupModal } from '@/features/accounts/ConnectionSetupModal';
-import { ConfirmDialog, Modal } from '@/components/ui/Modal';
+import { ConfirmDialog } from '@/components/ui/Modal';
 import { KeyValue, Notice, PageHeader } from '@/components/ui/layout';
 import { ErrorState, TableSkeleton } from '@/components/ui/States';
 import { Money } from '@/components/Money';
@@ -17,45 +19,11 @@ import { UploadStatementModal } from '@/features/statements/UploadStatementModal
 import { useAction } from '@/hooks/useMutationToast';
 import { accountsApi } from '@/services/api';
 import { useAuth } from '@/stores/auth';
-import type { Account, BalanceType } from '@/types/api';
+import type { BalanceType } from '@/types/api';
 import { date, dateTime, relative } from '@/utils/format';
 import { BALANCE_LABELS, JOB_LABELS, METHOD_LABELS } from '@/utils/status';
 
 const ORDER: BalanceType[] = ['available', 'ledger', 'current', 'statement_opening', 'statement_closing', 'reported'];
-
-function EditModal({ a, open, onClose }: { a: Account; open: boolean; onClose: () => void }) {
-  const [f, setF] = useState({ nickname: a.nickname, holder_name: a.holder_name ?? '', low_balance_threshold: a.low_balance_threshold ?? '',
-    statement_period: a.statement_period, notes: a.notes ?? '', account_type: a.account_type, sync_schedule: a.sync_schedule ?? '',
-    timezone: a.timezone ?? '' });
-  const save = useAction(() => accountsApi.update(a.id, { ...f, low_balance_threshold: f.low_balance_threshold || null,
-    sync_schedule: f.sync_schedule.trim() || null, timezone: f.timezone.trim() || undefined }),
-    { success: 'Account updated', invalidate: [['account', a.id], ['accounts']], onSuccess: onClose });
-  const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(undefined); };
-  return (
-    <Modal open={open} onClose={onClose} title="Edit account details" footer={<><Button variant="outline" onClick={onClose}>Cancel</Button>
-      <Button type="submit" form="edit-acc" loading={save.isPending}>Save changes</Button></>}>
-      <form id="edit-acc" onSubmit={submit} className="space-y-4">
-        <Field label="Nickname" htmlFor="e-nick"><Input id="e-nick" value={f.nickname} onChange={(e) => setF({ ...f, nickname: e.target.value })} required /></Field>
-        <Field label="Account holder" htmlFor="e-holder"><Input id="e-holder" value={f.holder_name} onChange={(e) => setF({ ...f, holder_name: e.target.value })} /></Field>
-        <div className="grid grid-cols-1 xs:grid-cols-2 gap-4">
-          <Field label="Low-balance threshold" htmlFor="e-thr"><Input id="e-thr" inputMode="decimal" value={f.low_balance_threshold}
-            onChange={(e) => setF({ ...f, low_balance_threshold: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
-          <Field label="Statement period" htmlFor="e-per"><Select id="e-per" value={f.statement_period} onChange={(e) => setF({ ...f, statement_period: e.target.value })}>
-            {['daily', 'weekly', 'monthly', 'quarterly'].map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}</Select></Field>
-        </div>
-        <div className="grid grid-cols-1 xs:grid-cols-3 gap-4">
-          <Field label="Account type" htmlFor="e-type"><Select id="e-type" value={f.account_type} onChange={(e) => setF({ ...f, account_type: e.target.value })}>
-            {['savings', 'current', 'deposit', 'credit_card', 'loan', 'escrow', 'other'].map((t) => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}</Select></Field>
-          <Field label="Own sync schedule (cron)" htmlFor="e-cron" hint="Empty = organisation schedule"><Input id="e-cron" className="font-mono" value={f.sync_schedule}
-            onChange={(e) => setF({ ...f, sync_schedule: e.target.value })} placeholder="0 7 * * *" /></Field>
-          <Field label="Schedule time zone" htmlFor="e-tz"><Input id="e-tz" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}
-            placeholder="Asia/Kolkata" /></Field>
-        </div>
-        <Field label="Notes" htmlFor="e-notes"><Input id="e-notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-      </form>
-    </Modal>
-  );
-}
 
 export default function AccountDetail() {
   const { id = '' } = useParams();
@@ -95,6 +63,7 @@ export default function AccountDetail() {
           {can('connections:manage') && <Button variant="outline" icon={<Settings2 className="h-4 w-4" />} onClick={() => setConnectOpen(true)}>Connection setup</Button>}
         </>} />
       <BankObservation accountId={a.id} />
+      {can('statements:read') && <StatementScreenshots accountId={a.id} />}
       <AutomaticBankChecks key={a.id} account={a} />
       <MonitoringControls account={a} editable={can('accounts:write')} />
       <details className="mb-4">
@@ -110,6 +79,7 @@ export default function AccountDetail() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <Card className="xl:col-span-2">
           <CardHeader title="Balances" subtitle="Each balance type is stored separately with its timestamp and source — a statement closing balance is never shown as a live balance." />
+          {a.verified_balance_change && <p className="mb-3 text-sm text-muted">Change since previous verified balance: <Money value={a.verified_balance_change.amount} currency={a.currency} /> · Previous evidence: {dateTime(a.verified_balance_change.previous_as_of)}</p>}
           <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-3 gap-3">
             {ORDER.filter((t) => a.balances[t]).map((t) => {
               const b = a.balances[t]!;
@@ -222,7 +192,7 @@ export default function AccountDetail() {
       </Card>
 
       <ConnectionSetupModal account={a} open={connectOpen} onClose={() => setConnectOpen(false)} />
-      <EditModal a={a} open={edit} onClose={() => setEdit(false)} key={a.id + String(edit)} />
+      {edit && <EditAccountModal account={a} onClose={() => setEdit(false)} key={a.id} />}
       <UploadStatementModal open={upload} onClose={() => setUpload(false)} accountId={a.id} />
       <ConfirmDialog open={confirm === 'disconnect'} onClose={() => setConfirm(null)} loading={disconnect.isPending}
         onConfirm={() => c && disconnect.mutate(c.id)} title="Disconnect this bank?" confirmLabel="Disconnect"

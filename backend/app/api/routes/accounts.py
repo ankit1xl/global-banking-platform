@@ -76,7 +76,7 @@ def update_mail_settings(account_id: uuid.UUID, body: MailUpdate, db: DB,
 
 @router.post("/accounts/{account_id}/send-balance-report", status_code=202)
 def send_balance_report(account_id: uuid.UUID, db: DB, p: Principal = require("accounts:write")) -> dict:
-    from app.balances.service import alert_balance
+    from app.balances.service import fresh_alert_balance
     from app.services.monitoring import settings_for
     from app.services.account_mail import ready
     from app.automation.queue import enqueue
@@ -86,7 +86,7 @@ def send_balance_report(account_id: uuid.UUID, db: DB, p: Principal = require("a
         raise ValidationFailed("Enable this real account's balance alerts and set its target first")
     if not ready(db,account):
         raise ValidationFailed("Save this account's SMTP sender settings first")
-    balance=alert_balance(db,account)
+    balance=fresh_alert_balance(db,account)
     if balance is None:
         raise ValidationFailed("No verified balance is available. Complete a bank check or validate a statement first")
     active=db.scalar(select(AutomationJob).where(AutomationJob.tenant_id==p.tenant_id,
@@ -109,6 +109,19 @@ def send_balance_report(account_id: uuid.UUID, db: DB, p: Principal = require("a
     audit(db,action="account.balance_email.request",tenant_id=p.tenant_id,actor_user_id=p.user_id,
         entity_type="bank_account",entity_id=account.id,meta={"job_id":str(job.id),"balance_id":str(balance.id)})
     return {"job_id":str(job.id),"created":created,"status":job.status,"balance_as_of":balance.as_of}
+
+
+@router.get("/accounts/{account_id}/balance-email-preview")
+def balance_email_preview(account_id: uuid.UUID, db: DB, p: Principal = require("accounts:read")):
+    from fastapi.responses import HTMLResponse
+    from app.balances.service import fresh_alert_balance
+    from app.notifications.balance_template import balance_html
+    account = banking.get_account(db, p.tenant_id, account_id)
+    balance = fresh_alert_balance(db, account)
+    if balance is None or account.low_balance_threshold is None:
+        raise ValidationFailed("Run a verified bank check and set a minimum balance target before previewing the email")
+    return HTMLResponse(balance_html(account, balance, below_target=balance.amount < account.low_balance_threshold),
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/accounts/{account_id}/bank-observation")
@@ -166,7 +179,7 @@ def get_monitoring(account_id: uuid.UUID, db: DB, p: Principal = require("accoun
         "skipped": (latest_mail.result or {}).get("skipped"),
         "finished_at": latest_mail.finished_at, "error": latest_mail.error_message,
     }
-    return {**settings_for(db, account).model_dump(), "email_configured": ready(db, account),
+    return {**settings_for(db, account).model_dump(mode="json"), "email_configured": ready(db, account),
             "latest_email": delivery}
 
 
@@ -180,14 +193,17 @@ def update_monitoring(account_id: uuid.UUID, body: MonitoringUpdate, db: DB,
     save_settings(db, account, settings, p.user_id)
     if "low_balance_threshold" in body.model_fields_set:
         account.low_balance_threshold = body.low_balance_threshold
-    if settings.email_enabled and account.low_balance_threshold is None:
+    if account.low_balance_threshold is not None and not account.is_demo:
+        from app.services.monitoring import ensure_target_emails
+        settings = ensure_target_emails(db, account, p.user_id)
+    if settings.email_enabled and account.low_balance_threshold is None and not settings.advanced_alerts:
         raise ValidationFailed("Set this account's minimum balance target before enabling balance emails")
     db.flush()
     from app.balances.service import check_low_balance
     check_low_balance(db, account)
     audit(db, action="account.monitoring.update", tenant_id=p.tenant_id, actor_user_id=p.user_id,
-          entity_type="bank_account", entity_id=account.id, after=body.model_dump(mode="json"), ip=p.ip)
-    return {**settings.model_dump(), "email_configured": ready(db, account)}
+          entity_type="bank_account", entity_id=account.id, after={**settings.model_dump(mode="json"), "low_balance_threshold": S.money(account.low_balance_threshold)}, ip=p.ip)
+    return {**settings.model_dump(mode="json"), "email_configured": ready(db, account)}
 
 
 @router.get("/accounts")
@@ -229,6 +245,18 @@ def create_account(body: AccountCreate, db: DB, p: Principal = require("accounts
 def get_account(account_id: uuid.UUID, db: DB, p: Principal = require("accounts:read")) -> dict:
     a = banking.get_account(db, p.tenant_id, account_id)
     out = _full(db, p, a)
+    from app.balances.service import alert_balance
+    verified = alert_balance(db, a)
+    previous = None
+    if verified and not a.is_demo:
+        previous = db.scalar(select(AccountBalance).where(AccountBalance.tenant_id == p.tenant_id,
+            AccountBalance.account_id == a.id, AccountBalance.balance_type == verified.balance_type,
+            AccountBalance.currency == a.currency, AccountBalance.as_of < verified.as_of,
+            AccountBalance.verification_status.in_(("provider_reported", "bank_page_observed")),
+            AccountBalance.source.in_(("provider", "browser")), AccountBalance.is_demo.is_(False))
+            .order_by(AccountBalance.as_of.desc()).limit(1))
+    out["verified_balance_change"] = {"amount": S.money(verified.amount - previous.amount),
+        "currency": a.currency, "previous_as_of": previous.as_of, "as_of": verified.as_of} if previous else None
     out["stats"] = {
         "transactions": db.scalar(select(func.count(Transaction.id)).where(Transaction.account_id == a.id)) or 0,
         "statements": db.scalar(select(func.count(Statement.id)).where(Statement.account_id == a.id,

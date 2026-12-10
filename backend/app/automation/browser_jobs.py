@@ -1,5 +1,6 @@
 """Browser collection uses the existing durable queue, parser, snapshots and reconciliation jobs."""
 import time
+import uuid
 import importlib
 import re
 from decimal import Decimal
@@ -38,7 +39,7 @@ def capture_visible_balance(db, account, result, *, job_id=None, as_of=None):
         recorded = record_snapshot(db, account=account, balance_type="available", amount=amount,
             currency=account.currency, as_of=as_of or datetime.now(UTC), source="browser",
             source_ref="HDFC Bank website", job_id=job_id, verification_status="bank_page_observed")
-        check_low_balance(db, account)
+        check_low_balance(db, account, run_job_id=job_id)
         return recorded
     return False
 
@@ -77,7 +78,7 @@ def saved_login_profile(db, account):
     if not account.browser_identifier_encrypted:
         return None
     credentials = decrypt_json(account.browser_identifier_encrypted, str(account.tenant_id))
-    if not credentials.get("customer_id") or not credentials.get("password") or not credentials.get("profile_key"):
+    if not credentials.get("customer_id") or not credentials.get("profile_key"):
         return None
     try:
         profile = find_profile(db, account.tenant_id, credentials["profile_key"])
@@ -111,7 +112,8 @@ def enqueue_saved_login(db, account, user_id, *, run_id=None, trigger="manual", 
             reset_statement_review(db, active)
             active.payload = {**{k: v for k, v in active.payload.items() if k != "review_steps"},
                               "authenticate": not use_qr, "interactive_approved": True,
-                              "user_requested_browser": True, "qr_login": use_qr, "statement_review": capture_reviewed}
+                              "user_requested_browser": True, "qr_login": use_qr, "statement_review": capture_reviewed,
+                              "balance_email_run_key": str(uuid.uuid4())}
             active.result = {"data_retrieved": False}
             active.status, active.run_after, active.requires_user_action = "queued", queue.now(), None
             active.error_code = active.error_message = None
@@ -153,8 +155,6 @@ def browser_collect(ctx, *, login_only=False):
         if account.browser_identifier_encrypted and not qr_login else {}
     if creds.get("scope") != profile.credential_scope:
         creds = {"customer_id": creds.get("customer_id", "")} if "scope" not in creds else {}
-    use_saved_password = not qr_login and bool(job.payload.get("authenticate") or job.payload.get("interactive_approved")
-                                             or (not login_only and job.trigger == "manual"))
     monitoring = monitoring_for(db, account)
     screenshot = []
     today = datetime.now(UTC).date()
@@ -243,11 +243,13 @@ def browser_collect(ctx, *, login_only=False):
         lock.commit()
         try:
             last_pulse = [0.0]
+            last_stage = [None]
             def progress(pct, message):
-                if time.monotonic() - last_pulse[0] >= 3:
+                if pct != last_stage[0] or time.monotonic() - last_pulse[0] >= 3:
                     ctx.progress(pct, message)
                     db.commit()  # publish heartbeat/cancel checks during interactive authentication
                     last_pulse[0] = time.monotonic()
+                    last_stage[0] = pct
             def review(evidence):
                 job.result = {"data_retrieved": False, "navigation_review": evidence}
                 db.commit()
@@ -273,6 +275,9 @@ def browser_collect(ctx, *, login_only=False):
                         step = dict(capture_flow["steps"][capture_step[0]])
                         if step.get("period") == "current_month":
                             step["label"] = datetime.now(ZoneInfo(account.timezone or "Asia/Kolkata")).strftime("%B %Y")
+                        if step.get("period") == "previous_month":
+                            local_today = datetime.now(ZoneInfo(account.timezone or "Asia/Kolkata"))
+                            step["label"] = (local_today.replace(day=1) - timedelta(days=1)).strftime("%B %Y")
                         command.value = {**step, "status": "pending"}
                         db.commit()
                 captured = review_module.run_command(db, job, page, profile, account.account_number_masked,
@@ -286,7 +291,7 @@ def browser_collect(ctx, *, login_only=False):
                             currency=observation["currency"], as_of=datetime.fromisoformat(observation["captured_at"]),
                             source="browser", source_ref="HDFC Bank website", job_id=job.id,
                             verification_status="bank_page_observed")
-                        check_low_balance(db, account)
+                        check_low_balance(db, account, run_job_id=job.id)
                     else:
                         capture_visible_balance(db, account, command.value.get("result", {}), job_id=job.id,
                                                 as_of=command.updated_at)
@@ -304,7 +309,7 @@ def browser_collect(ctx, *, login_only=False):
                 account.last_attempted_sync_at = datetime.now(UTC)
                 db.commit()
             files = retrieve(profile, customer_id=creds.get("customer_id", ""),
-                             password=creds.get("password", "") if use_saved_password else "",
+                             password="",
                              on_review=review if login_only else None,
                              masked_number=account.account_number_masked, date_from=start, date_to=end,
                              progress=progress, login_only=login_only, qr_login=qr_login,

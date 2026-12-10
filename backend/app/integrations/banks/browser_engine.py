@@ -18,13 +18,17 @@ from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from app.core.config import get_settings
-from app.integrations.base.adapter import ConfigurationMissing, ProviderError, UserActionRequired
+from app.integrations.base.adapter import ConfigurationMissing, ProviderError, ProviderUnavailable, UserActionRequired
 from app.integrations.banks.profiles import BrowserProfile, validate_url
 from app.statements.detect import detect_format
 
 
 class ProfileReviewRequired(ProviderError):
     code = "browser_profile_review_required"
+
+
+class BankNetworkUnavailable(ProviderUnavailable):
+    code = "bank_network_unavailable"
 
 
 class BankAccessBlocked(ProviderError):
@@ -308,7 +312,7 @@ def submit_saved_login(page, profile: BrowserProfile, customer_id: str, password
     read_only_click(submit, profile.submit_selector)
 
 
-def open_bank_qr_login(page, profile: BrowserProfile) -> bool:
+def open_bank_qr_login(page, profile: BrowserProfile, timeout_ms: int = 15000) -> bool:
     """Select HDFC's named login option once; never inspect, copy or regenerate its QR."""
     if profile.key != "hdfc_bank":
         return False
@@ -316,21 +320,24 @@ def open_bank_qr_login(page, profile: BrowserProfile) -> bool:
     label = re.compile(r"^\s*(?:Click here to Scan QR Code(?:[.!][\s\S]*)?|Login via QR Code)\s*$", re.I)
     card = page.get_by_role("button", name=re.compile(r"^\s*Login without Password\b", re.I)).and_(page.locator(":visible"))
     hint = page.get_by_text(label).and_(page.locator(":visible"))
-    # The live bank exposes a clickable role=button card. Its QR hint can be a
-    # separate noninteractive element, so prefer the actual card over its text.
-    for target, timeout in ((card, 15000), (hint, 3000)):
-        try:
-            target.wait_for(state="visible", timeout=timeout)
-            if target.count() != 1:
-                return False
-            validate_url(page.url, profile.domains, resolve=True)
-            read_only_click(target, "HDFC login QR option")
-            return True
-        except TimeoutError:
-            continue
-        except (Error, ValueError, OSError):
+    # Bank login variants expose either control. Waiting for one and then the
+    # other imposed a 15-second delay even when the alternate was already ready.
+    try:
+        card.or_(hint).first.wait_for(state="visible", timeout=timeout_ms)
+        card_count = card.count()
+        if card_count > 1:
             return False
-    return False
+        if card_count == 1 and card.is_visible():
+            target = card
+        elif hint.count() == 1 and hint.is_visible():
+            target = hint
+        else:
+            return False
+        validate_url(page.url, profile.domains, resolve=True)
+        read_only_click(target, "HDFC login QR option")
+        return True
+    except (TimeoutError, Error, ValueError, OSError):
+        return False
 
 
 def authenticated(page, profile: BrowserProfile) -> bool:
@@ -407,8 +414,10 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
         raise ConfigurationMissing("Statement retrieval requires a reviewed, permitted bank profile")
     try:
         validate_url(profile.login_url, profile.domains, resolve=True)
-    except (ValueError, OSError):
+    except ValueError:
         raise ProfileReviewRequired("The reviewed bank domain could not be securely validated") from None
+    except OSError:
+        raise BankNetworkUnavailable("The bank website could not be reached because DNS/network access failed. Check the connection, then click Open bank browser now again. No bank login started.") from None
     from playwright.sync_api import Error, sync_playwright
 
     files: list[tuple[str, bytes]] = []
@@ -416,6 +425,7 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
     blocked = [False]
     access_state: dict = {}
     try:
+        progress(5, "Starting the official bank browser")
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=False, channel=settings.browser_channel)
             context = None
@@ -430,14 +440,17 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
                 context.on("page", lambda popup: popup.close() if popup != page else None)
                 page.set_default_timeout(15000)
                 progress(10, "Opening official bank login; complete authentication in the visible browser")
-                page.goto(profile.login_url, wait_until="domcontentloaded", timeout=45000)
+                # QR controls can be ready while optional bank assets still load.
+                # Domain/TLS guards remain active for every request and redirect.
+                page.goto(profile.login_url, wait_until="commit", timeout=45000)
+                progress(12, "Bank page responded; waiting for the login or QR control")
                 check_bank_access(page, access_state)
                 # A reviewed Customer ID field is independent of unverified statement retrieval.
                 # A password-bearing login form remains under the customer's direct control.
                 if qr_login:
-                    qr_option_opened = open_bank_qr_login(page, profile)
+                    qr_option_opened = open_bank_qr_login(page, profile, 1000)
                     progress(15, "Bank QR login selected; scan and approve with the official bank app" if qr_option_opened else
-                             "Choose QR login on the bank page, then scan and approve with the official bank app")
+                             "Bank page is loading its QR option; waiting for the login control")
                 elif password:
                     submit_saved_login(page, profile, customer_id, password)
                     progress(15, "Bank login submitted; complete OTP, CAPTCHA or app approval on the bank page")
@@ -468,6 +481,11 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
                     if visible(page, profile.expired_selector):
                         raise UserActionRequired("Bank session expired; authenticate again", action="reauth")
                     path = urlsplit(page.url).path.split(";")[0]
+                    if (qr_login and not qr_option_opened and not login_confirmed
+                            and path != "/retail-app/dashboard" and not path.startswith("/retail-app/my-accounts/")):
+                        qr_option_opened = open_bank_qr_login(page, profile, 250)
+                        if qr_option_opened:
+                            progress(15, "Bank QR login selected; scan and approve with the official bank app")
                     if (login_only and profile.key == "hdfc_bank" and
                         (path == "/retail-app/dashboard" or path.startswith("/retail-app/my-accounts/")) and
                         page.get_by_role("button", name="Logout", exact=True).count() == 1):

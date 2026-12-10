@@ -44,7 +44,7 @@ DATABASE_URL=postgresql+psycopg://gbp_app:$dbpw@${PgHost}:$PgPort/gbp
 TEST_DATABASE_URL=postgresql+psycopg://gbp_app:$dbpw@${PgHost}:$PgPort/gbp_test
 JWT_SECRET=$jwt
 MASTER_ENCRYPTION_KEY=$key
-ALLOW_DEMO=true
+ALLOW_DEMO=false
 "@
   [IO.File]::WriteAllText("$backend\.env", $envText)
   Write-Host "   backend\.env written (keep it secret; back up MASTER_ENCRYPTION_KEY)" -ForegroundColor Yellow

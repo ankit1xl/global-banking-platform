@@ -137,6 +137,18 @@ def run_command(db, job, page, profile, masked_number, screenshot_callback=None)
                 raise ValueError("Statement period control changed")
             target.select_option(label=label)
             result = {"selected_period": label}
+        elif action == "select_format":
+            label = str(command.get("label", ""))
+            if label not in ("PDF", "Excel", "CSV", "XLSX"):
+                raise ValueError("Not a supported statement format")
+            selector = str(command.get("selector", ""))
+            if not selector or len(selector) > 500:
+                raise ValueError("Statement format selector required")
+            target = page.locator(selector)
+            if target.count() != 1 or not target.evaluate("n => n.tagName === 'SELECT'"):
+                raise ValueError("Statement format control changed")
+            target.select_option(label=label)
+            result = {"selected_format": label}
         elif action in ("click", "download"):
             label = str(command.get("label", ""))
             if not ALLOWED_LABEL.fullmatch(label):

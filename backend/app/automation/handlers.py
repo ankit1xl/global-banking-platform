@@ -207,7 +207,7 @@ def collect_account(ctx: JobContext) -> dict[str, Any]:
     account.last_sync_result = {k: v for k, v in result.items() if isinstance(v, (int, str, bool))}
     conn.status, conn.last_success_at, conn.consecutive_failures, conn.last_error = "active", now, 0, None
     account.connection_health = compute_health(account, now)
-    check_low_balance(db, account)
+    check_low_balance(db, account, run_job_id=job.id)
 
     if settings.auto_reconcile and not new_statements:
         has_book = db.scalar(select(func.count(BookEntry.id)).where(BookEntry.account_id == account.id,
@@ -309,7 +309,17 @@ HANDLERS["open_bank_login"] = open_bank_login
 from app.notifications.email import send_balance_email  # noqa: E402
 HANDLERS["low_balance_email"] = send_balance_email
 HANDLERS["balance_email"] = send_balance_email
+from app.services.smtp import test_email  # noqa: E402
+from app.services.schedules import email_report, unavailable  # noqa: E402
+HANDLERS.update(smtp_test=test_email, email_report=email_report, schedule_unavailable=unavailable)
+from app.services.balance_alerts import send as send_threshold  # noqa: E402
+HANDLERS["threshold_email"] = send_threshold
+from app.services.invitations import send as send_invitation  # noqa: E402
+HANDLERS["invitation_email"] = send_invitation
 from app.integrations.finzola.gateway import fetch_job  # noqa: E402
 from app.integrations.finzola.bridge import process_job  # noqa: E402
 from app.integrations.finzola.outbound import delivery_job, test_job  # noqa: E402
 HANDLERS.update(finzola_fetch=fetch_job, finzola_process=process_job, finzola_deliver=delivery_job, finzola_test=test_job)
+
+from app.notifications.account_email import send as send_account_email  # noqa: E402
+HANDLERS["account_email"] = send_account_email

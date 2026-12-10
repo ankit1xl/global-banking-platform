@@ -60,6 +60,8 @@ def register_statement(db: Session, *, account: BankAccount, content: bytes, fil
         if dup is not None:
             return dup, True
     else:
+        from app.services.tenancy import capacity
+        capacity(db, account.tenant_id, "statement_storage_bytes", len(content))
         _, rel = storage.save_statement_file(account.tenant_id, content, det.format)
         safe_name = PurePath(filename or f"statement.{det.format}").name[:255]
         file = StatementFile(tenant_id=account.tenant_id, sha256=sha, original_filename=safe_name,

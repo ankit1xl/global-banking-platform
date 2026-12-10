@@ -29,8 +29,8 @@ export function AccountMailSettings({ accountId }: { accountId: string }) {
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(undefined); };
   useEffect(()=>{if(q.data && window.location.hash==='#smtp') document.getElementById('smtp')?.scrollIntoView({block:'start'});},[q.data]);
   return <section id="smtp" className="mt-4 border-t pt-4">
-    <h3 className="font-semibold">Sender email / SMTP for this account</h3>
-    <p className="my-3 text-sm text-muted">Each bank account can use its own sender. Alerts go to the recipients saved above. Use your mail provider’s SMTP details and app password.</p>
+    <h3 className="font-semibold">Custom sender / SMTP (optional)</h3>
+    <p className="my-3 text-sm text-muted">The platform or organisation sender is used by default when available. Add an account-specific sender here only if you need one. Alerts go to the recipients saved above.</p>
     {q.isError && <Notice tone="warning">Sender settings could not load. <Button type="button" onClick={() => q.refetch()}>Retry</Button></Notice>}
     {q.data && <form onSubmit={submit} className="space-y-3">
       <p className="text-sm">{q.data.configured ? 'Account sender saved; delivery is confirmed only after a successful email job.' : 'No sender saved for this account.'}</p>

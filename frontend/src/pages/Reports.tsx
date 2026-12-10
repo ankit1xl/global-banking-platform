@@ -10,6 +10,7 @@ import { accountsApi, reportsApi } from '@/services/api';
 import { download } from '@/services/http';
 import { useAuth } from '@/stores/auth';
 import { bytes, daysAgo, isoDate, relative } from '@/utils/format';
+import { NamedSchedules } from '@/features/automation/NamedSchedules';
 
 const NEEDS: Record<string, 'date' | 'range' | 'month' | 'none'> = {
   daily: 'date', weekly: 'date', monthly: 'month', bank: 'range', account: 'range', transactions: 'range', balances: 'none',
@@ -36,6 +37,7 @@ export default function Reports() {
   return (
     <>
       <PageHeader eyebrow="Output" title="Reports" subtitle="Generate banking, balance, reconciliation and exception reports in Excel, CSV or PDF. Reports containing demo data are watermarked." />
+      <NamedSchedules kind="report" />
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {can('reports:write') && (
           <Card>

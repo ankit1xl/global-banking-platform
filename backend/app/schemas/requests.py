@@ -44,6 +44,9 @@ class UserCreate(StrictModel):
 
 
 class UserUpdate(StrictModel):
+    email: EmailStr | None = None
+    account_ids: list[uuid.UUID] | None = Field(default=None, max_length=100)
+    permissions: list[str] | None = Field(default=None, max_length=100)
     full_name: str | None = Field(default=None, min_length=2, max_length=200)
     role: Literal["owner", "admin", "analyst", "viewer"] | None = None
     is_active: bool | None = None
@@ -54,6 +57,12 @@ class InstitutionCreate(StrictModel):
     country_code: str = Field(pattern=r"^[A-Z]{2}$")
     bic: str | None = Field(default=None, pattern=r"^[A-Z0-9]{8}([A-Z0-9]{3})?$")
     supported_currencies: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("bic", mode="before")
+    @classmethod
+    def normalise_bic(cls, value):
+        return (value.strip().upper() or None) if isinstance(value, str) else value
+
 
 
 class AccountCreate(StrictModel):
@@ -106,6 +115,10 @@ class AccountAutomationAction(StrictModel):
 
 
 class AccountUpdate(StrictModel):
+    institution_id: uuid.UUID | None = None
+    country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    account_number: str | None = Field(default=None, min_length=4, max_length=40, pattern=r"^[A-Za-z0-9 \-]+$")
     nickname: str | None = Field(default=None, min_length=1, max_length=120)
     account_type: Literal["current", "savings", "deposit", "credit_card", "loan", "escrow", "other"] | None = None
     holder_name: str | None = Field(default=None, max_length=200)
@@ -257,3 +270,19 @@ class NotificationPrefsUpdate(StrictModel):
 
 class SettingValue(StrictModel):
     value: dict
+
+
+class RegisterRequest(SetupRequest):
+    pass
+
+
+class AuthEmailRequest(StrictModel):
+    email: EmailStr
+
+
+class AuthTokenRequest(StrictModel):
+    token: str = Field(min_length=32, max_length=200)
+
+
+class ResetPasswordRequest(AuthTokenRequest):
+    password: str = Field(min_length=12, max_length=128)

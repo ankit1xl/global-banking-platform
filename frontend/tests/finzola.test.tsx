@@ -76,7 +76,8 @@ describe('Finzola workspace', () => {
     mockFetch({[root+'/custom-api/pipeline']:pipeline,[root+'/custom-api/data']:{items:[{id:'expense-1',purpose:'Office supplies',status:'approved',amount:1250,currency:'INR',expense_date:'2026-11-20',invoice_number:'INV-21'},{id:'expense-2',purpose:'Travel reimbursement',amount:42}],total:2,state:null},
       [root+'/custom-api']:{...config,configured:true},[root+'/outbound']:outbound});
     renderWithProviders(<Finzola />,{route:root+'?tab=data'});
-    expect(await screen.findByRole('heading',{name:'Office supplies'})).toBeVisible();
+    await screen.findByRole('heading',{name:'Office supplies'});
+    await waitFor(()=>expect(screen.getByRole('heading',{name:'Office supplies'})).toBeVisible());
     expect(screen.getByText('Approved')).toBeVisible();
     await waitFor(()=>expect(screen.getByText('Currency not provided')).toBeVisible());
     await userEvent.click(screen.getAllByText('View complete record')[0]);

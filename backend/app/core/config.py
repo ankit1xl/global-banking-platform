@@ -44,6 +44,27 @@ class Settings(BaseSettings):
     auth_rate_limit_per_minute: int = 20
     api_rate_limit_per_minute: int = 600
 
+    # Platform account mail is separate from each customer's bank-alert SMTP.
+    registration_enabled: bool = True
+    public_app_url: str = "http://127.0.0.1:8000"
+    auth_smtp_host: str = ""
+    auth_smtp_port: int = Field(default=587, ge=1, le=65535)
+    auth_smtp_from: str = ""
+    auth_smtp_username: str = ""
+    auth_smtp_password: str = ""
+    auth_smtp_security: str = Field(default="starttls", pattern="^(starttls|ssl)$")
+
+    @field_validator("public_app_url")
+    @classmethod
+    def validate_public_app_url(cls, value):
+        from urllib.parse import urlsplit
+        parsed = urlsplit(value)
+        if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in ("", "/") or parsed.scheme not in ("http", "https")
+                or (parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"))):
+            raise ValueError("PUBLIC_APP_URL must be an HTTPS origin (HTTP is allowed only on localhost)")
+        return value.rstrip("/")
+
     # Storage
     storage_dir: Path = PROJECT_DIR / "storage"
     max_upload_mb: int = 25
@@ -52,7 +73,8 @@ class Settings(BaseSettings):
     worker_enabled: bool = True
     scheduler_enabled: bool = True
     worker_concurrency: int = 4
-    worker_poll_seconds: float = 2.0
+    scheduler_tick_seconds: float = Field(default=1.0, ge=0.5, le=60)
+    worker_poll_seconds: float = Field(default=0.5, ge=0.1, le=30)
     job_timeout_seconds: int = 900
     job_stale_seconds: int = 300
     browser_automation_enabled: bool = False
@@ -70,7 +92,7 @@ class Settings(BaseSettings):
     ocr_tessdata_dir: Path = BACKEND_DIR / "vendor" / "tessdata"
 
     # Demo
-    allow_demo: bool = True
+    allow_demo: bool = False
 
     # Optional third-party provider credentials (never committed)
     plaid_client_id: str = ""
@@ -119,6 +141,8 @@ class Settings(BaseSettings):
         if len(self.jwt_secret) < 32:
             raise RuntimeError("JWT_SECRET must be configured with at least 32 characters")
         self.encryption_key_bytes()
+        if self.is_production and not self.public_app_url.startswith("https://"):
+            raise RuntimeError("PUBLIC_APP_URL must use HTTPS in production")
         if self.is_production and not self.cookie_secure:
             raise RuntimeError("COOKIE_SECURE must be true in production")
 

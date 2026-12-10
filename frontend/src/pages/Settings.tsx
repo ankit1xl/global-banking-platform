@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { KeyRound, Save, Sparkles, Trash2, UserPlus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Badge, Button, Card, CardHeader, Field, Input, Select, StatusBadge, Toggle } from '@/components/ui/primitives';
-import { DataTable } from '@/components/ui/DataTable';
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { KeyValue, Notice, PageHeader, Tabs } from '@/components/ui/layout';
 import { TableSkeleton } from '@/components/ui/States';
@@ -10,9 +9,11 @@ import { passwordProblems } from '@/features/auth/validation';
 import { errorText, useAction } from '@/hooks/useMutationToast';
 import { authApi, reconApi, settingsApi, usersApi, type SettingsPayload } from '@/services/api';
 import { useAuth } from '@/stores/auth';
-import { relative, titleCase } from '@/utils/format';
+import { titleCase } from '@/utils/format';
+import { SMTPSettings } from '@/features/settings/SMTPSettings';
+import { UserManagement } from '@/features/settings/UserManagement';
 
-type Tab = 'organisation' | 'users' | 'security' | 'reconciliation' | 'integrations' | 'data' | 'demo';
+type Tab = 'organisation' | 'users' | 'security' | 'reconciliation' | 'integrations' | 'data' | 'demo' | 'smtp';
 
 function OrgTab({ s, can }: { s: SettingsPayload; can: boolean }) {
   const [f, setF] = useState(s.organisation);
@@ -52,28 +53,16 @@ function OrgTab({ s, can }: { s: SettingsPayload; can: boolean }) {
 }
 
 function UsersTab() {
-  const me = useAuth((s) => s.user);
   const [add, setAdd] = useState(false);
   const [f, setF] = useState({ email: '', full_name: '', role: 'analyst', password: '' });
-  const users = useQuery({ queryKey: ['users'], queryFn: usersApi.list });
   const roles = useQuery({ queryKey: ['roles'], queryFn: usersApi.roles });
   const create = useAction(() => usersApi.create(f), { success: 'User created', invalidate: [['users']], onSuccess: () => { setAdd(false); setF({ email: '', full_name: '', role: 'analyst', password: '' }); } });
-  const update = useAction(({ id, b }: { id: string; b: { role?: string; is_active?: boolean } }) => usersApi.update(id, b), { success: 'User updated', invalidate: [['users']] });
   const pp = passwordProblems(f.password);
   return (
     <>
       <Card padded={false}>
         <div className="p-5 pb-2"><CardHeader title="Users" subtitle="Role-based access with least privilege" action={<Button size="sm" icon={<UserPlus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add user</Button>} /></div>
-        <DataTable rows={users.data} rowKey={(u) => u.id} loading={users.isLoading} error={users.error} columns={[
-          { key: 'n', header: 'User', mobile: 'title', cell: (u) => <div><div className="font-medium text-ink">{u.full_name}{u.id === me?.id && <span className="text-muted"> (you)</span>}</div>
-            <div className="text-[12px] text-muted">{u.email}</div></div> },
-          { key: 'r', header: 'Role', cell: (u) => <Select aria-label={`Role for ${u.full_name}`} className="h-8 w-40 text-[13px]" disabled={u.id === me?.id} value={u.role}
-            onChange={(e) => update.mutate({ id: u.id, b: { role: e.target.value } })}>
-            {roles.data?.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}</Select> },
-          { key: 'l', header: 'Last sign-in', cell: (u) => <span className="text-[13px]">{relative(u.last_login_at)}</span> },
-          { key: 'a', header: 'Active', mobile: 'meta', align: 'center', cell: (u) => <Toggle size="sm" label={`Active ${u.full_name}`} disabled={u.id === me?.id}
-            checked={u.is_active} onChange={(v) => update.mutate({ id: u.id, b: { is_active: v } })} /> },
-        ]} />
+        <UserManagement />
       </Card>
       <Card className="mt-4">
         <CardHeader title="Roles & permissions" />
@@ -220,8 +209,9 @@ export default function Settings() {
   const manage = can('settings:manage');
   const tabs: { value: Tab; label: string }[] = [
     { value: 'organisation', label: 'Organisation' }, ...(can('users:manage') ? [{ value: 'users' as Tab, label: 'Users' }] : []),
+    ...(manage ? [{ value: 'smtp' as Tab, label: 'SMTP & email' }] : []),
     { value: 'security', label: 'Security' }, { value: 'reconciliation', label: 'Reconciliation' }, { value: 'integrations', label: 'Integrations' },
-    { value: 'data', label: 'Storage & data' }, ...(manage ? [{ value: 'demo' as Tab, label: 'Demo' }] : []),
+    { value: 'data', label: 'Storage & data' }, ...(manage && q.data?.demo_allowed ? [{ value: 'demo' as Tab, label: 'Demo' }] : []),
   ];
   const integ = (q.data?.api_integrations ?? {}) as Record<string, string | boolean>;
   return (
@@ -232,6 +222,7 @@ export default function Settings() {
         <>
           {tab === 'organisation' && <OrgTab s={q.data} can={manage} />}
           {tab === 'users' && <UsersTab />}
+          {tab === 'smtp' && manage && <SMTPSettings />}
           {tab === 'security' && <SecurityTab s={q.data} />}
           {tab === 'reconciliation' && <ReconTab can={manage} />}
           {tab === 'integrations' && (

@@ -1,17 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Banknote, Building2, CheckCircle2, FileClock, GitCompareArrows,
-  Landmark, Play, Sparkles, Wallet, Workflow } from 'lucide-react';
+  Landmark, Play, Wallet, Workflow } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { ConfirmDialog } from '@/components/ui/Modal';
 import { Badge, Button, Card, CardHeader, StatusBadge } from '@/components/ui/primitives';
 import { Notice, PageHeader, StatCard } from '@/components/ui/layout';
 import { CardsSkeleton, EmptyState, ErrorState } from '@/components/ui/States';
 import { BalanceArea, Donut, FlowBars, HBars, RateLine } from '@/features/charts/Charts';
 import { useAction } from '@/hooks/useMutationToast';
-import { analyticsApi, automationApi, settingsApi } from '@/services/api';
+import { analyticsApi, automationApi } from '@/services/api';
 import { useAuth } from '@/stores/auth';
 import { dateTime, money, num, relative } from '@/utils/format';
 
 export default function Dashboard() {
+  const [confirmRun, setConfirmRun] = useState(false);
   const navigate = useNavigate();
   const can = useAuth((s) => s.can);
   const summary = useQuery({ queryKey: ['analytics', 'summary'], queryFn: () => analyticsApi.summary(), refetchInterval: 60_000 });
@@ -20,10 +23,8 @@ export default function Dashboard() {
   const monthly = useQuery({ queryKey: ['analytics', 'monthly'], queryFn: () => analyticsApi.monthly(12) });
   const dist = useQuery({ queryKey: ['analytics', 'dist'], queryFn: () => analyticsApi.distributions() });
   const perf = useQuery({ queryKey: ['analytics', 'perf'], queryFn: () => analyticsApi.reconPerformance(12) });
-  const runNow = useAction(() => automationApi.runNow(), { success: (r) => `Collection started for ${r.jobs_created} account(s)`,
-    invalidate: [['automation'], ['jobs']] });
-  const seed = useAction(settingsApi.seedDemo, { success: (r) => `${r.accounts_created} demo accounts created`,
-    invalidate: [['analytics'], ['accounts']] });
+  const runNow = useAction(() => automationApi.runNow(), { success: (r) => r.message ?? `${r.jobs_created} bank request(s) queued`,
+    invalidate: [['automation'], ['jobs']], onSuccess: () => setConfirmRun(false) });
 
   if (summary.isError) return <Card><ErrorState error={summary.error} onRetry={() => summary.refetch()} /></Card>;
   const s = summary.data;
@@ -35,11 +36,9 @@ export default function Dashboard() {
         <PageHeader title="Welcome to Meridian" subtitle="Connect your bank accounts once, switch automation on, and let the platform handle collection, extraction and reconciliation every day." />
         <Card>
           <EmptyState icon={<Landmark className="h-6 w-6" />} title="No bank accounts yet"
-            body="Add an account using a supported provider or statement upload. You can also explore with a clearly labelled demo environment — demo data is never shown as real bank data."
+            body="Add your bank account and complete a verified bank check or upload a real statement. Figures appear only after data is available."
             action={<div className="flex flex-wrap justify-center gap-2">
               {can('accounts:write') && <Button onClick={() => navigate('/accounts?add=1')} icon={<Wallet className="h-4 w-4" />}>Add bank account</Button>}
-              {can('settings:manage') && <Button variant="outline" loading={seed.isPending} onClick={() => seed.mutate(undefined)}
-                icon={<Sparkles className="h-4 w-4" />}>Load demo environment</Button>}
             </div>} />
         </Card>
       </>
@@ -57,7 +56,7 @@ export default function Dashboard() {
     <>
       <PageHeader eyebrow="Overview" title="Dashboard"
         subtitle={s ? `Consolidated view in ${ccy}. Balances are labelled by type and source; conversions use recorded exchange rates.` : undefined}
-        actions={can('automation:manage') && <Button onClick={() => runNow.mutate(undefined)} loading={runNow.isPending}
+        actions={can('automation:manage') && <Button onClick={() => setConfirmRun(true)} loading={runNow.isPending}
           icon={<Play className="h-4 w-4" />}>Run collection now</Button>} />
 
       {s && s.demo_accounts > 0 && (
@@ -81,8 +80,8 @@ export default function Dashboard() {
           <StatCard label="Ledger balance" tone="slate" icon={<Building2 className="h-4 w-4" />}
             value={s.balances.ledger.total_reporting !== null ? money(s.balances.ledger.total_reporting, ccy) : '—'}
             sub={s.balances.ledger.oldest_as_of ? `Oldest snapshot ${relative(s.balances.ledger.oldest_as_of)}` : 'No ledger balances yet'} />
-          <StatCard label="Connected banks" tone="accent" icon={<Landmark className="h-4 w-4" />}
-            value={`${s.connected_banks}`} sub={`${s.total_accounts} account(s) · ${s.live_accounts} live, ${s.demo_accounts} demo`} />
+          <StatCard label="Bank accounts" tone="accent" icon={<Landmark className="h-4 w-4" />}
+            value={`${s.total_accounts}`} sub={`${s.live_accounts} real account(s)`} />
           <StatCard label="Credits · 30 days" tone="olive" icon={<ArrowDownLeft className="h-4 w-4" />} value={money(s.credits_30d, ccy)}
             sub={`${num(s.transactions_30d)} transactions`} />
           <StatCard label="Debits · 30 days" tone="brand" icon={<ArrowUpRight className="h-4 w-4" />} value={money(s.debits_30d, ccy)}
@@ -100,7 +99,7 @@ export default function Dashboard() {
       <div className="mt-6 grid grid-cols-1 xl:grid-cols-3 gap-4">
         <Card className="xl:col-span-2">
           <CardHeader title="Balance history" subtitle={hist.data?.basis ?? 'End-of-day balances, last 90 days'} />
-          {hist.data ? <BalanceArea data={hist.data.series} currency={ccy} /> : <div className="h-[260px]" />}
+          {hist.data?.series.some((p) => p.balance !== null) ? <BalanceArea data={hist.data.series} currency={ccy} /> : <EmptyState title="No balance history available" body="Recorded bank balances appear here after a verified sync or processed statement." />}
         </Card>
         <Card>
           <CardHeader title="Automation" icon={<Workflow className="h-4 w-4" />}
@@ -154,12 +153,12 @@ export default function Dashboard() {
       <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader title="Cash inflow and outflow" subtitle={`Daily, last 30 days · ${ccy}`} />
-          {flow.data ? <FlowBars data={flow.data.series} currency={ccy} /> : <div className="h-[260px]" />}
+          {flow.data && (s?.transactions_30d ?? 0) > 0 ? <FlowBars data={flow.data.series} currency={ccy} /> : <EmptyState title="No transactions recorded" body="Upload a real statement or complete a bank sync to see money in and out." />}
         </Card>
         <Card>
           <CardHeader title="Monthly banking activity" subtitle={`Credits and debits, 12 months · ${ccy}`} />
-          {monthly.data ? <FlowBars data={monthly.data.series} currency={ccy} xKey="month" inKey="credits" outKey="debits" />
-            : <div className="h-[260px]" />}
+          {monthly.data?.series.some((p) => p.count > 0) ? <FlowBars data={monthly.data.series} currency={ccy} xKey="month" inKey="credits" outKey="debits" />
+            : <EmptyState title="No monthly activity recorded" />}
         </Card>
       </div>
 
@@ -195,10 +194,12 @@ export default function Dashboard() {
       <div className="mt-4">
         <Card>
           <CardHeader title="Reconciliation performance" subtitle="Weekly confirmed-match rate and exceptions" />
-          {perf.data && perf.data.series.length ? <RateLine data={perf.data.series} />
+          {perf.data?.series.some((p) => p.bank > 0) ? <RateLine data={perf.data.series} />
             : <EmptyState title="No reconciliation runs yet" body="Runs appear here once statements have been reconciled." />}
         </Card>
       </div>
+      <ConfirmDialog open={confirmRun} onClose={() => setConfirmRun(false)} onConfirm={() => runNow.mutate(undefined)} loading={runNow.isPending}
+        title="Check connected banks now?" confirmLabel="Check now" body="This queues real bank requests immediately. Complete any authentication in the official bank window. Continue?" />
     </>
   );
 }

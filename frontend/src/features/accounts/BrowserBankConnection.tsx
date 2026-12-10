@@ -12,7 +12,6 @@ export function BrowserBankConnection({ account }: { account: Account }) {
     refetchInterval: 3000 });
   const [selected, setSelected] = useState('');
   const [customer, setCustomer] = useState('');
-  const [password, setPassword] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [search, setSearch] = useState('');
@@ -26,10 +25,10 @@ export function BrowserBankConnection({ account }: { account: Account }) {
   }), { invalidate: invalidations, onSuccess: () => setCustomer(''), success: 'Bank browser request queued' });
   const cancel = useAction((id: string) => automationApi.cancel(id), { invalidate: invalidations });
   const saveLogin = useAction(() => browserBankingApi.saveLogin(account.id, {
-    profile_key: selected || q.data?.profile_key || '', customer_id: customer.trim(), password: password || undefined,
-  }), { invalidate: invalidations, success: 'Bank login saved encrypted', onSuccess: () => { setCustomer(''); setPassword(''); } });
+    profile_key: selected || q.data?.profile_key || '', customer_id: customer.trim(),
+  }), { invalidate: invalidations, success: 'Bank identifier saved encrypted', onSuccess: () => { setCustomer(''); } });
   const forgetLogin = useAction(() => browserBankingApi.forgetLogin(account.id), {
-    invalidate: invalidations, success: 'Saved bank login removed', onSuccess: () => { setCustomer(''); setPassword(''); },
+    invalidate: invalidations, success: 'Saved bank identifier removed', onSuccess: () => { setCustomer(''); },
   });
   const authenticate = useAction(() => browserBankingApi.start(account.id, {
     profile_key: selected || q.data?.profile_key || '', login_only: !profile?.capabilities.automatic_statement_retrieval,
@@ -57,7 +56,7 @@ export function BrowserBankConnection({ account }: { account: Account }) {
     <Field label="Search bank" htmlFor="browser-bank-search"><Input id="browser-bank-search" value={search}
       onChange={(e) => setSearch(e.target.value)} placeholder="Bank name, code or website" /></Field>
     <Field label={`Bank profile · ${account.country_code}`} htmlFor="browser-bank"><Select id="browser-bank"
-      value={selected || q.data?.profile_key || ''} onChange={(e) => { setSelected(e.target.value); setCustomer(''); setPassword(''); }}>
+      value={selected || q.data?.profile_key || ''} onChange={(e) => { setSelected(e.target.value); setCustomer(''); }}>
       <option value="">Select bank profile</option>
       {q.data?.profiles.filter((p) => `${p.name} ${p.key} ${p.website}`.toLowerCase().includes(search.toLowerCase()))
         .map((p) => <option key={p.key} value={p.key}>{p.name} · {p.permission}</option>)}
@@ -78,21 +77,14 @@ export function BrowserBankConnection({ account }: { account: Account }) {
         <Input id="browser-customer" autoComplete="off" value={customer} maxLength={120} onChange={(e) => setCustomer(e.target.value)} />
       </Field>
       {profile.capabilities.saved_login && <>
-        {profile.credential_storage_notice && <Notice tone="warning">{profile.credential_storage_notice}{' '}
-          {profile.credential_storage_reference && <a className="link" href={profile.credential_storage_reference}
-            target="_blank" rel="noopener noreferrer">Bank terms</a>}</Notice>}
-        <Field label="Bank password / IPIN" htmlFor="browser-password"
-          hint={q.data?.has_password && profile.key === q.data.profile_key ? 'A password is saved encrypted. Enter a Customer ID to update the saved login.' : 'Saved encrypted for this bank only. Never returned by the API.'}>
-          <Input id="browser-password" type="password" autoComplete="new-password" value={password} maxLength={1024}
-            onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        <Notice>Bank passwords, PINs and OTPs are never saved. Enter them only on the official bank website. Scheduled checks wait for your authentication when required.</Notice>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!canConnect || !!busy || !customer.trim()} loading={saveLogin.isPending}
             onClick={() => saveLogin.mutate(undefined)}>Save bank login</Button>
           <Button disabled={!canConnect || !q.data?.enabled || !!busy || (q.data?.preferred_login_method !== 'qr' &&
-            (!q.data?.has_password || profile.key !== q.data.profile_key || !!customer || !!password))}
+            (!q.data?.has_customer_id || profile.key !== q.data.profile_key || !!customer))}
             loading={authenticate.isPending} onClick={() => authenticate.mutate(undefined)}>Authenticate</Button>
-          {q.data?.has_password && profile.key === q.data.profile_key && <Button variant="ghost" disabled={!canConnect || !!busy}
+          {q.data?.has_customer_id && profile.key === q.data.profile_key && <Button variant="ghost" disabled={!canConnect || !!busy}
             loading={forgetLogin.isPending} onClick={() => forgetLogin.mutate(undefined)}>Forget saved login</Button>}
         </div>
         {(saveLogin.error || authenticate.error || forgetLogin.error) && <Notice tone="danger">{errorText(saveLogin.error || authenticate.error || forgetLogin.error)}</Notice>}

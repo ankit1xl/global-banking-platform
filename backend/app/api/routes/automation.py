@@ -19,6 +19,12 @@ from app.schemas.requests import AutomationSettingsUpdate, ResumeJobRequest, Run
 router = APIRouter(tags=["automation"])
 
 
+def require_organisation_scope(p):
+    if (p.user.preferences or {}).get("account_ids") is not None:
+        from app.core.errors import Forbidden
+        raise Forbidden("Organisation automation controls require organisation-wide access")
+
+
 def _names(db, tenant_id):
     return {a.id: a.nickname for a in db.scalars(select(BankAccount).where(BankAccount.tenant_id == tenant_id))}
 
@@ -64,21 +70,25 @@ def overview(db: DB, p: Principal = require("automation:read")) -> dict:
 
 @router.put("/automation/settings")
 def update_settings(body: AutomationSettingsUpdate, db: DB, p: Principal = require("automation:manage")) -> dict:
+    require_organisation_scope(p)
     return S.automation_settings(svc.update_settings(db, p.tenant_id, p.user_id, body.model_dump(exclude_unset=True)))
 
 
 @router.post("/automation/master")
 def master(body: ToggleRequest, db: DB, p: Principal = require("automation:manage")) -> dict:
+    require_organisation_scope(p)
     return S.automation_settings(svc.set_master(db, p.tenant_id, p.user_id, body.enabled))
 
 
 @router.post("/automation/pause")
 def pause(db: DB, p: Principal = require("automation:manage")) -> dict:
+    require_organisation_scope(p)
     return S.automation_settings(svc.set_paused(db, p.tenant_id, p.user_id, True))
 
 
 @router.post("/automation/resume")
 def resume(db: DB, p: Principal = require("automation:manage")) -> dict:
+    require_organisation_scope(p)
     return S.automation_settings(svc.set_paused(db, p.tenant_id, p.user_id, False))
 
 
@@ -122,7 +132,7 @@ def job_detail(job_id: uuid.UUID, db: DB, p: Principal = require("automation:rea
                       .order_by(AutomationJobLog.ts)).all()
     children = db.scalars(select(AutomationJob).where(AutomationJob.parent_job_id == j.id)).all()
     names = _names(db, p.tenant_id)
-    return {**S.job(j, names.get(j.account_id)), "payload": {k: v for k, v in j.payload.items() if k != "otp"},
+    return {**S.job(j, names.get(j.account_id)), "payload": {k: v for k, v in j.payload.items() if k not in ("otp", "encrypted")},
             "logs": [S.job_log(x) for x in logs], "children": [S.job(c, names.get(c.account_id)) for c in children]}
 
 

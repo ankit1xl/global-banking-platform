@@ -90,39 +90,42 @@ describe('Bank browser connection', () => {
     expect(screen.queryByText('Configure another bank profile')).toBeNull();
   });
 
-  it('saves credentials, clears password input, then authenticates without resending the secret', async () => {
+  it('saves only the identifier and opens official authentication without a password field', async () => {
     const current = structuredClone(status);
     current.profiles[0].capabilities.saved_login = true;
     current.has_password = false;
     const fetch = mockFetch({ '/accounts/a1/browser': () => current,
       '/accounts/a1/browser/credentials': () => {
-        current.has_customer_id = true; current.has_password = true;
-        return { saved: true, has_customer_id: true, has_password: true };
+        current.has_customer_id = true; current.has_password = false;
+        return { saved: true, has_customer_id: true, has_password: false };
       }, '/accounts/a1/browser/start': { job_id: 'j1', status: 'queued', created: true } });
     renderWithProviders(<BrowserBankConnection account={account} />);
-    await screen.findByLabelText('Bank password / IPIN');
+    await screen.findByLabelText('Customer ID / User ID');
+    expect(screen.queryByLabelText('Bank password / IPIN')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Authenticate' })).toBeDisabled();
     await userEvent.type(screen.getByLabelText('Customer ID / User ID'), 'SYNTHETIC-USER');
-    await userEvent.type(screen.getByLabelText('Bank password / IPIN'), 'SYNTHETIC-PASSWORD');
     await userEvent.click(screen.getByRole('button', { name: 'Save bank login' }));
-    await waitFor(() => expect(screen.getByLabelText('Bank password / IPIN')).toHaveValue(''));
+    await waitFor(() => expect(screen.getByLabelText('Customer ID / User ID')).toHaveValue(''));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Authenticate' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Authenticate' }));
     await waitFor(() => expect(fetch.mock.calls.some(([u, init]) => String(u).endsWith('/browser/start')
       && JSON.parse(String(init?.body)).authenticate === true)).toBe(true));
     const authenticate = fetch.mock.calls.find(([u]) => String(u).endsWith('/browser/start'));
     expect(authenticate?.[1]?.body).not.toContain('SYNTHETIC-PASSWORD');
+    const save = fetch.mock.calls.find(([u]) => String(u).endsWith('/browser/credentials'));
+    expect(JSON.parse(String(save?.[1]?.body))).not.toHaveProperty('password');
     expect(JSON.stringify(window.localStorage)).not.toContain('SYNTHETIC-PASSWORD');
   });
 
   it('requires saving edited credentials before Authenticate becomes available', async () => {
     const current = structuredClone(status);
     current.profiles[0].capabilities.saved_login = true;
-    current.has_password = true;
+    current.has_customer_id = true;
+    current.has_password = false;
     mockFetch({ '/accounts/a1/browser': current });
     renderWithProviders(<BrowserBankConnection account={account} />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Authenticate' })).toBeEnabled());
-    await userEvent.type(screen.getByLabelText('Bank password / IPIN'), 'changed-password');
+    await userEvent.type(screen.getByLabelText('Customer ID / User ID'), 'changed-identifier');
     expect(screen.getByRole('button', { name: 'Authenticate' })).toBeDisabled();
   });
 

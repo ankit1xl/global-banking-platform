@@ -84,13 +84,14 @@ def test_observed_balance_uses_only_matching_account_selector(client, owner):
             'text': 'Savings XXXX9999 Balance: ₹50,127.00 Available Balance'}]})
 
 
-def test_bank_month_selector_uses_native_select_option(client, owner, monkeypatch):
+@pytest.mark.parametrize('action,label', [('select_period', 'November 2026'), ('select_format', 'Excel')])
+def test_bank_month_selector_uses_native_select_option(client, owner, monkeypatch, action, label):
     account = _hdfc_manual_account(client)
     with session_scope() as db:
         bank = db.get(BankAccount, uuid.UUID(account['id']))
         job, _ = queue.enqueue(db, tenant_id=bank.tenant_id, account_id=bank.id, job_type='open_bank_login')
         command = SystemSetting(tenant_id=bank.tenant_id, key=f'browser_review:{job.id}', value={
-            'status': 'pending', 'action': 'select_period', 'label': 'November 2026', 'selector': '#period'})
+            'status': 'pending', 'action': action, 'label': label, 'selector': '#period'})
         db.add(command)
         db.flush()
         page = Mock(url='https://now.hdfc.bank.in/retail-app/my-accounts/download-statements')
@@ -99,7 +100,7 @@ def test_bank_month_selector_uses_native_select_option(client, owner, monkeypatc
         monkeypatch.setattr('app.integrations.banks.profiles.validate_url', lambda *a, **kw: None)
         assert run_command(db, job, page, HDFC, 'XXXX0127') == []
         assert command.value['status'] == 'succeeded'
-        page.locator.return_value.select_option.assert_called_once_with(label='November 2026')
+        page.locator.return_value.select_option.assert_called_once_with(label=label)
 
 
 @pytest.mark.parametrize('scheduled', [False, True])
@@ -250,3 +251,49 @@ def test_successful_login_gets_statement_time_instead_of_expiring_original_login
         login_only=True, date_from=date(2026, 1, 1), date_to=date(2026, 1, 31), progress=Mock(), session_control=control)
     assert files == [('synthetic.csv', b'synthetic')]
     assert control.call_count == 2
+    page.goto.assert_called_once_with(HDFC.login_url, wait_until='commit', timeout=45000)
+
+
+def test_balance_capture_continues_to_saved_statement_download(client, owner, monkeypatch):
+    from app.automation import browser_jobs
+    from app.core.config import get_settings
+    from tests.test_browser_banking import CSV
+    from datetime import UTC, datetime
+    account = _hdfc_manual_account(client)
+    monkeypatch.setenv('BROWSER_AUTOMATION_ENABLED', 'true')
+    get_settings.cache_clear()
+    calls = []
+    def command(db, job, page, profile, masked_number, screenshot_callback=None):
+        setting = db.scalar(select(SystemSetting).where(SystemSetting.key == f'browser_review:{job.id}'))
+        value = dict(setting.value)
+        calls.append(value['action'])
+        result = {'observation': {'amount': '1250', 'currency': 'INR', 'captured_at': datetime.now(UTC).isoformat()}}
+        setting.value = {**value, 'status': 'succeeded', 'result': result}
+        db.commit()
+        return [('statement.csv', CSV)] if value['action'] == 'download' else []
+    def retrieve(*args, **kwargs):
+        assert kwargs['session_control'](Mock()) == []
+        return kwargs['session_control'](Mock())
+    monkeypatch.setattr('app.integrations.banks.session_review.run_command', command)
+    monkeypatch.setattr(browser_jobs.importlib, 'reload', lambda module: module)
+    monkeypatch.setattr(browser_jobs, 'retrieve', retrieve)
+    try:
+        with session_scope() as db:
+            bank = db.get(BankAccount, uuid.UUID(account['id']))
+            db.add(SystemSetting(tenant_id=bank.tenant_id, key=f'bank_statement_flow:{bank.id}', value={
+                'verified': True, 'profile_key': 'hdfc_bank', 'steps': [
+                    {'action': 'capture_observation', 'account_selector': 'ng-select.bb-account-selector'},
+                    {'action': 'download', 'label': 'Download', 'account_selector': 'ng-select.bb-account-selector'}]}))
+        response = client.post(f"/api/v1/accounts/{account['id']}/browser/start", json={
+            'profile_key': 'hdfc_bank', 'login_only': True, 'qr_login': True})
+        assert response.status_code == 202, response.text
+        run_pending_once(limit=1)
+        assert calls == ['capture_observation', 'download']
+        with session_scope() as db:
+            job = db.get(AutomationJob, uuid.UUID(response.json()['job_id']))
+            assert job.status == 'succeeded', job.error_message
+            assert job.result['statements_new'] == 1
+            assert not job.result.get('observation_captured')
+        assert client.get('/api/v1/statements').json()['total'] == 1
+    finally:
+        get_settings.cache_clear()

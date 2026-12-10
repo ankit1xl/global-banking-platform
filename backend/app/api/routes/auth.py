@@ -9,8 +9,11 @@ from app.api.deps import DB, CurrentUser, client_ip
 from app.core.config import get_settings
 from app.core.errors import Forbidden, Unauthorized
 from app.core.security import new_csrf_token
-from app.schemas.requests import ChangePasswordRequest, LoginRequest, SetupRequest
+from app.schemas.requests import (AuthEmailRequest, AuthTokenRequest, ChangePasswordRequest, LoginRequest,
+                                 RegisterRequest, ResetPasswordRequest, SetupRequest)
 from app.services import auth as svc
+from app.services import account_access
+from app.services.tenancy import platform_config
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 RT_COOKIE, CSRF_COOKIE = "gbp_rt", "gbp_csrf"
@@ -48,7 +51,40 @@ def _token_body(pair: svc.TokenPair, csrf: str) -> dict:
 @router.get("/setup-status", summary="Whether first-run setup is still required")
 def setup_status(db: DB) -> dict:
     return {"setup_required": svc.setup_required(db), "demo_allowed": get_settings().demo_allowed,
-            "environment": get_settings().app_env}
+            "environment": get_settings().app_env, "registration_enabled": platform_config(db)["registration_enabled"],
+            "account_email_ready": account_access.mail_ready(db),
+            "brand_name": platform_config(db)["brand_name"], "support_email": platform_config(db)["support_email"]}
+
+
+@router.post("/register", status_code=202)
+def register(body: RegisterRequest, request: Request, db: DB):
+    account_access.register(db, body, client_ip(request))
+    return {"message": account_access.GENERIC_MESSAGE}
+
+
+@router.post("/resend-verification", status_code=202)
+def resend_verification(body: AuthEmailRequest, db: DB):
+    account_access.request_link(db, body.email, "verify_email")
+    return {"message": account_access.GENERIC_MESSAGE}
+
+
+@router.post("/verify-email")
+def verify_email(body: AuthTokenRequest, db: DB):
+    account_access.verify_email(db, body.token)
+    return {"message": "Email verified. You can now sign in to your workspace."}
+
+
+@router.post("/forgot-password", status_code=202)
+def forgot_password(body: AuthEmailRequest, db: DB):
+    account_access.request_link(db, body.email, "reset_password")
+    return {"message": account_access.GENERIC_MESSAGE}
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetPasswordRequest, db: DB, response: Response):
+    account_access.reset_password(db, body.token, body.password)
+    _clear(response)
+    return {"message": "Password updated. Sign in with your new password."}
 
 
 @router.post("/setup", status_code=201, summary="First-run setup: create organisation and owner")
@@ -93,9 +129,12 @@ def logout(request: Request, response: Response, db: DB) -> Response:
 
 
 @router.get("/me")
-def me(p: CurrentUser) -> dict:
-    org = p.user
-    return {"user": S.user(org), "tenant_id": str(p.tenant_id)}
+def me(p: CurrentUser, db: DB) -> dict:
+    from app.models.identity import Organization
+    org = db.get(Organization, p.tenant_id)
+    return {"user": S.user(p.user), "tenant_id": str(p.tenant_id),
+            "organisation": {"id": str(org.id), "name": org.name, "timezone": org.timezone,
+                "reporting_currency": org.reporting_currency, "country_code": org.country_code}}
 
 
 @router.post("/change-password", status_code=204)

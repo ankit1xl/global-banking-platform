@@ -16,6 +16,8 @@ export interface User {
   role: 'owner' | 'admin' | 'analyst' | 'viewer';
   role_name: string;
   is_active: boolean;
+  is_platform_admin?: boolean;
+  email_verified_at?: string | null;
   last_login_at: string | null;
   created_at: string;
   permissions: string[];
@@ -152,6 +154,7 @@ export interface Balance {
 }
 
 export interface Account {
+  verified_balance_change?: { amount: string; currency: string; previous_as_of: string; as_of: string } | null;
   id: UUID;
   nickname: string;
   holder_name: string | null;

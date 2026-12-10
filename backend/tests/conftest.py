@@ -21,6 +21,9 @@ os.environ["APP_ENV"] = "test"
 os.environ["WORKER_ENABLED"] = "false"
 os.environ["SCHEDULER_ENABLED"] = "false"
 os.environ["ALLOW_DEMO"] = "true"
+# Tests opt in to synthetic platform SMTP explicitly; never inherit real auth-mail credentials.
+for _mail_key in ("AUTH_SMTP_HOST", "AUTH_SMTP_FROM", "AUTH_SMTP_USERNAME", "AUTH_SMTP_PASSWORD"):
+    os.environ[_mail_key] = ""
 os.environ["AUTH_RATE_LIMIT_PER_MINUTE"] = "1000"
 os.environ["API_RATE_LIMIT_PER_MINUTE"] = "100000"
 _tmp_storage = tempfile.mkdtemp(prefix="gbp-test-storage-")
@@ -56,7 +59,7 @@ def _migrate() -> Iterator[None]:
 def _clean_db() -> Iterator[None]:
     yield
     tables = [
-        "automation_job_logs", "automation_jobs", "automation_settings", "reconciliation_exceptions",
+        "platform_settings", "saas_plans", "automation_job_logs", "automation_jobs", "automation_settings", "reconciliation_exceptions",
         "reconciliation_matches", "reconciliation_sessions", "statement_parsing_jobs", "transactions",
         "book_entries", "statements", "statement_files", "account_balances", "account_consents", "bank_accounts",
         "bank_connections", "notifications", "notification_preferences", "reports", "system_settings",
