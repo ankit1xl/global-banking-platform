@@ -45,6 +45,23 @@ class IngestResult:
     inserted_ids: list[uuid.UUID] = field(default_factory=list)
 
 
+def record_merge_source(db, account, transaction, source, statement_id, provider_id):
+    from app.models.system import SystemSetting
+    from app.audit.service import record
+    key = f"transaction_sources:{transaction.id}"
+    saved = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == account.tenant_id, SystemSetting.key == key))
+    origins = list((saved.value or {}).get("sources", [])) if saved else []
+    origin = {"source": source, "statement_id": str(statement_id) if statement_id else None, "provider_transaction_id": provider_id}
+    if origin not in origins:
+        origins.append(origin)
+        if saved is None:
+            saved = SystemSetting(tenant_id=account.tenant_id, key=key)
+            db.add(saved)
+        saved.value = {"sources": origins, "account_id": str(account.id)}
+        record(db, action="transaction.merge", tenant_id=account.tenant_id, entity_type="transaction", entity_id=transaction.id, after=origin)
+    db.flush()
+
+
 def ingest(db: Session, account: BankAccount, items: list[IncomingTransaction], *, source: str,
            statement_id: uuid.UUID | None = None) -> IngestResult:
     res = IngestResult()
@@ -54,6 +71,25 @@ def ingest(db: Session, account: BankAccount, items: list[IncomingTransaction], 
     cat = Categorizer(db, account.tenant_id)
     for it in items:
         fingerprint = fp.make(account.id, it.booking_date, it.amount, it.description, it.reference)
+        # Provider transaction identifiers are stronger than descriptions, which banks may change.
+        existing = db.scalar(select(Transaction).where(Transaction.tenant_id == account.tenant_id,
+            Transaction.account_id == account.id, Transaction.provider_transaction_id == it.provider_transaction_id,
+            Transaction.booking_date == it.booking_date, Transaction.currency == it.currency,
+            Transaction.amount == it.amount).with_for_update(of=Transaction)) if it.provider_transaction_id else None
+        if existing is None and it.reference and it.running_balance is not None and statement_id:
+            # Same bank reference and post-transaction balance across distinct statement exports.
+            existing = db.scalar(select(Transaction).where(Transaction.tenant_id == account.tenant_id,
+                Transaction.account_id == account.id, Transaction.statement_id != statement_id,
+                Transaction.booking_date == it.booking_date, Transaction.currency == it.currency,
+                Transaction.amount == it.amount, func.upper(Transaction.reference) == it.reference.strip().upper(),
+                Transaction.running_balance == it.running_balance).with_for_update(of=Transaction).limit(1))
+        if existing is not None:
+            record_merge_source(db, account, existing, source, statement_id, it.provider_transaction_id)
+            if statement_id and existing.statement_id is None:
+                existing.statement_id = statement_id
+            res.duplicates += 1
+            db.flush()
+            continue
         values = dict(
             id=uuid.uuid4(), tenant_id=account.tenant_id, account_id=account.id, statement_id=statement_id,
             source=source, provider_transaction_id=it.provider_transaction_id, booking_date=it.booking_date,
@@ -68,6 +104,10 @@ def ingest(db: Session, account: BankAccount, items: list[IncomingTransaction], 
         new_id = db.execute(stmt).scalar()
         if new_id is None:
             res.duplicates += 1
+            original = db.scalar(select(Transaction).where(Transaction.account_id == account.id,
+                Transaction.fingerprint == fingerprint).with_for_update(of=Transaction))
+            if original is not None:
+                record_merge_source(db, account, original, source, statement_id, it.provider_transaction_id)
             # A statement re-delivering a feed transaction: link it to the statement for traceability
             if statement_id is not None:
                 db.execute(update(Transaction).where(Transaction.account_id == account.id,

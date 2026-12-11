@@ -92,6 +92,12 @@ def create_account(db: Session, p: Principal, body: AccountCreate) -> BankAccoun
         connection_health="not_applicable" if prov.code == "manual_upload" else "unknown",
         sync_schedule=body.sync_schedule, timezone=body.timezone,
     )
+    if not prov.is_demo:
+        from app.integrations.banks.profiles import profiles_for
+        profile = next((profile for profile in profiles_for(db, p.tenant_id)
+            if profile.country == acc.country_code and inst.name.strip().casefold() in [profile.name.casefold(), *[alias.casefold() for alias in profile.aliases]]), None)
+        if profile is not None:
+            acc.browser_profile_key = profile.key
     db.add(acc)
     db.flush()
     audit(db, action="account.create", tenant_id=p.tenant_id, actor_user_id=p.user_id, entity_type="bank_account",
@@ -103,6 +109,14 @@ def create_account(db: Session, p: Principal, body: AccountCreate) -> BankAccoun
 def update_account(db: Session, p: Principal, account_id: uuid.UUID, body: AccountUpdate) -> BankAccount:
     a = get_account(db, p.tenant_id, account_id)
     changes = body.model_dump(exclude_unset=True)
+    automation = changes.pop("automation_enabled", None)
+    notifications = changes.pop("email_notifications_enabled", None)
+    if "automation_enabled" in body.model_fields_set and automation is None:
+        raise ValidationFailed("Automation preference cannot be empty")
+    if "email_notifications_enabled" in body.model_fields_set and notifications is None:
+        raise ValidationFailed("Email preference cannot be empty")
+    if automation is not None and not p.has("automation:manage"):
+        raise Forbidden("You do not have permission to manage automation")
     for field in ("nickname", "account_type", "currency", "country_code", "institution_id", "account_number"):
         if field in changes and changes[field] is None:
             raise ValidationFailed(f"{field} cannot be empty")
@@ -143,6 +157,25 @@ def update_account(db: Session, p: Principal, account_id: uuid.UUID, body: Accou
     before = {k: getattr(a, k) for k in changes}
     for k, v in changes.items():
         setattr(a, k, v)
+    if automation is not None:
+        from app.automation.service import set_account_automation
+        set_account_automation(db, p.tenant_id, p.user_id, a.id, automation)
+    if notifications is not None:
+        from app.services.monitoring import settings_for, save_settings, target_recipients
+        config = settings_for(db, a)
+        if notifications and a.low_balance_threshold is None and not config.advanced_alerts:
+            raise ValidationFailed("Set a minimum balance target before enabling balance emails")
+        recipients = target_recipients(db, a, p.user_id) if notifications else config.recipients
+        config = config.model_copy(update={"email_enabled": notifications, "recipients": recipients})
+        save_settings(db, a, config, p.user_id)
+        if not notifications:
+            from sqlalchemy import update
+            from app.models import AutomationJob
+            db.execute(update(AutomationJob).where(AutomationJob.tenant_id == p.tenant_id, AutomationJob.account_id == a.id,
+                AutomationJob.job_type.in_(("balance_email", "low_balance_email", "threshold_email")),
+                AutomationJob.status.in_(("queued", "retry_scheduled", "awaiting_user"))).values(status="cancelled", cancel_requested=True, finished_at=datetime.now(UTC)))
+        audit(db, action="account.notifications.update", tenant_id=p.tenant_id, actor_user_id=p.user_id, entity_type="bank_account", entity_id=a.id,
+            after={"email_enabled": notifications})
     if "sync_schedule" in changes or "timezone" in changes:
         from app.automation.handlers import settings_for
         from app.scheduler.scheduler import compute_account_next

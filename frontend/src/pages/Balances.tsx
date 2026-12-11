@@ -1,3 +1,5 @@
+import { FinancialWorkbench } from '@/features/analytics/FinancialWorkbench';
+import { Tabs } from '@/components/ui/layout';
 import { useQuery } from '@tanstack/react-query';
 import { Building2, Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -50,7 +52,7 @@ function AddRate({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-export default function Balances() {
+function DetailedBalanceTypes() {
   const can = useAuth((s) => s.can);
   const [account,setAccount]=useState('');
   const [includeDemo,setIncludeDemo]=useState(false);
@@ -99,4 +101,9 @@ export default function Balances() {
       <AddRate open={rateModal} onClose={() => setRateModal(false)} />
     </>
   );
+}
+
+export default function Balances() {
+ const [tab,setTab]=useState('overview');
+ return <><PageHeader eyebrow="Banking" title="Balances" subtitle="Compare your accounts with dated, verified evidence. Each currency stays separate." /><Tabs value={tab} onChange={setTab} tabs={[{value:'overview',label:'Bank balances & comparison'},{value:'sources',label:'Balance types & exchange rates'}]} /><div className="mt-4">{tab === 'overview' ? <FinancialWorkbench mode="balances" /> : <DetailedBalanceTypes />}</div></>;
 }

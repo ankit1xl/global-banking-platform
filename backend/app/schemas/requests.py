@@ -57,11 +57,52 @@ class InstitutionCreate(StrictModel):
     country_code: str = Field(pattern=r"^[A-Z]{2}$")
     bic: str | None = Field(default=None, pattern=r"^[A-Z0-9]{8}([A-Z0-9]{3})?$")
     supported_currencies: list[str] = Field(default_factory=list, max_length=20)
+    website: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=1000)
 
     @field_validator("bic", mode="before")
     @classmethod
     def normalise_bic(cls, value):
-        return (value.strip().upper() or None) if isinstance(value, str) else value
+        import re
+        if isinstance(value, str):
+            value = re.sub(r"\s+", "", value).upper() or None
+            if value and not re.fullmatch(r"[A-Z0-9]{8}([A-Z0-9]{3})?", value):
+                raise ValueError("SWIFT / BIC must contain 8 or 11 letters and numbers, for example HDFCINBB. Leave it empty if you do not know it.")
+        return value
+
+    @field_validator("supported_currencies", mode="before")
+    @classmethod
+    def bank_currencies(cls, values):
+        import re
+        if not isinstance(values, list):
+            raise ValueError("Enter currency codes such as INR, AED or USD")
+        result = list(dict.fromkeys(str(value).strip().upper() for value in values))
+        if any(not re.fullmatch(r"[A-Z]{3}", value) for value in result):
+            raise ValueError("Use three-letter currency codes, for example INR, AED or USD")
+        return result
+
+    @field_validator("website", mode="before")
+    @classmethod
+    def bank_website(cls, value):
+        import ipaddress
+        from pydantic import HttpUrl, TypeAdapter
+        if value is None or isinstance(value, str) and not value.strip():
+            return None
+        value = str(value).strip()
+        if "://" not in value:
+            value = "https://" + value
+        try:
+            parsed = TypeAdapter(HttpUrl).validate_python(value)
+            host = parsed.host or ""
+            if parsed.scheme != "https" or parsed.username or parsed.password or "." not in host or host.endswith((".local", ".localhost", ".internal")):
+                raise ValueError()
+            try:
+                ipaddress.ip_address(host.strip("[]"))
+            except ValueError:
+                return str(parsed)
+        except ValueError:
+            pass
+        raise ValueError("Enter the bank's public HTTPS website, for example https://www.example-bank.com")
 
 
 
@@ -115,6 +156,8 @@ class AccountAutomationAction(StrictModel):
 
 
 class AccountUpdate(StrictModel):
+    automation_enabled: bool | None = None
+    email_notifications_enabled: bool | None = None
     institution_id: uuid.UUID | None = None
     country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")

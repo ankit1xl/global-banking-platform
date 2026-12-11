@@ -63,7 +63,7 @@ describe('Navigation', () => {
     mockFetch({ '/notifications/unread-count': { unread: 3 } });
     renderWithProviders(<Routes><Route element={<AppLayout />}><Route index element={<p>x</p>} /></Route></Routes>);
     const nav = screen.getAllByRole('navigation', { name: 'Main navigation' })[0];
-    for (const label of ['Dashboard', 'Bank Accounts', 'Institutions', 'Automation Center', 'Statements', 'Transactions', 'Balances',
+    for (const label of ['Dashboard', 'Bank Accounts', 'Banks & Connections', 'Automation Center', 'Statements', 'Transactions', 'Balances',
       'Reconciliation', 'Analytics', 'Reports', 'Notifications', 'Audit Logs', 'Settings']) {
       expect(within(nav).getByRole('link', { name: new RegExp(label) })).toBeInTheDocument();
     }
@@ -107,4 +107,20 @@ describe('Dashboard', () => {
     expect(await screen.findByText('No bank accounts yet')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Load demo environment/ })).not.toBeInTheDocument();
   });
+});
+
+
+it('runs dashboard collection only for explicitly selected bank accounts',async()=>{
+  signIn(); let submitted:unknown;
+  mockFetch({'/analytics/summary':{...summary,demo_accounts:0,live_accounts:2},'/analytics/balance-history':{series:[]},'/analytics/cash-flow':{series:[]},'/analytics/monthly':{series:[]},'/analytics/distributions':{banks:[],currencies:[],categories:[]},'/analytics/reconciliation-performance':{series:[]},'/accounts':[
+    {id:'bank-a',nickname:'Treasury INR',institution:{name:'HDFC Bank'},country_code:'IN',currency:'INR',account_type:'savings',account_number_masked:'****1111'},
+    {id:'bank-b',nickname:'Treasury AED',institution:{name:'Emirates NBD'},country_code:'AE',currency:'AED',account_type:'current',account_number_masked:'****2222'}],'/automation/run-now':(_url,init)=>{submitted=JSON.parse(String(init?.body));return {jobs_created:1};}});
+  renderWithProviders(<Dashboard/>);
+  await userEvent.click(await screen.findByRole('button',{name:'Run collection now'}));
+  const dialog=screen.getByRole('dialog',{name:'Choose banks to run collection'});
+  expect(submitted).toBeUndefined();
+  expect(within(dialog).getByRole('button',{name:'Run 0 selected account(s)'})).toBeDisabled();
+  await userEvent.click(await within(dialog).findByRole('checkbox',{name:/HDFC Bank/}));
+  await userEvent.click(within(dialog).getByRole('button',{name:'Run 1 selected account(s)'}));
+  await waitFor(()=>expect(submitted).toEqual({account_ids:['bank-a']}));
 });

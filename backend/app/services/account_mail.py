@@ -83,3 +83,42 @@ def mail_settings(db, account):
 def ready(db, account):
     s = mail_settings(db, account)
     return bool(s.smtp_host and s.smtp_from)
+
+
+def submit_message(db, account, message, recipients, job):
+    """Use account → organisation → platform sender without repeating accepted recipients."""
+    import smtplib
+    import ssl
+    from app.integrations.base.adapter import ConfigurationMissing, ProviderUnavailable
+    from app.services.smtp import configuration
+    organisation = configuration(db, account.tenant_id)
+    if organisation and not organisation["enabled"]:
+        raise ConfigurationMissing("Organisation SMTP is disabled")
+    cfg = mail_settings(db, account)
+    if not cfg.smtp_host or not cfg.smtp_from:
+        raise ConfigurationMissing("Configure the account, organisation or platform email sender first")
+    accepted = set((job.payload or {}).get("smtp_accepted", []))
+    pending = [r for r in dict.fromkeys(recipients) if r not in accepted]
+    if not pending:
+        return
+    message["From"] = cfg.smtp_from
+    try:
+        transport = smtplib.SMTP_SSL if cfg.smtp_security == "ssl" else smtplib.SMTP
+        kwargs = {"context": ssl.create_default_context()} if cfg.smtp_security == "ssl" else {}
+        with transport(cfg.smtp_host, cfg.smtp_port, timeout=30, **kwargs) as smtp:
+            smtp.ehlo()
+            if cfg.smtp_security == "starttls":
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.ehlo()
+            if cfg.smtp_username:
+                smtp.login(cfg.smtp_username, cfg.smtp_password)
+            refused = smtp.send_message(message, to_addrs=pending)
+            accepted.update(r for r in pending if r not in refused)
+            job.payload = {**job.payload, "smtp_accepted": sorted(accepted)}
+            db.commit()
+            if refused:
+                raise ProviderUnavailable("SMTP refused one or more alert recipients")
+    except smtplib.SMTPAuthenticationError:
+        raise ConfigurationMissing("SMTP authentication was rejected. Check the account sender or platform SMTP settings.") from None
+    except (smtplib.SMTPException, OSError):
+        raise ProviderUnavailable("SMTP submission failed. Check the configured sender and network access.") from None

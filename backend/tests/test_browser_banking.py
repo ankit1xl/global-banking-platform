@@ -208,7 +208,7 @@ def test_hdfc_login_only_preserves_existing_account(client, owner, browser_enabl
     assert client.get(f"/api/v1/accounts/{account['id']}/browser").json()["has_customer_id"] is True
 
 
-CSV = b"Date,Description,Debit,Credit,Balance\n2026-11-01,Opening,0,0,1000\n2026-11-02,Salary,0,250,1250\n"
+CSV = b"Date,Description,Debit,Credit,Balance\n2026-11-01,Opening balance,0,0,1000\n2026-11-02,Salary,0,250,1250\n2026-11-30,Closing balance,0,0,1250\n"
 
 
 def configure_account(client):

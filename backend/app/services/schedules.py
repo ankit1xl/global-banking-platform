@@ -133,7 +133,8 @@ def enqueue_run(db, s, slot, manual=False):
             job = db.get(AutomationJob, uuid.UUID(result["job_id"]))
             if result["created"]:
                 job.idempotency_key = f"{key}:{aid}"
-                job.payload = {**job.payload, "schedule_id": str(s.id)}
+                job.max_attempts = c.max_attempts
+                job.payload = {**job.payload, "schedule_id": str(s.id), "retry_delay_seconds": c.retry_delay_seconds, "timeout_seconds": c.timeout_seconds}
             jobs.append(result["job_id"])
         return jobs
     from app.scheduler.scheduler import eligible_accounts

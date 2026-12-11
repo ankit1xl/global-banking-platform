@@ -68,7 +68,7 @@ def wait_for_completion(ctx,account,timeout,wait=None):
 
         monitoring=settings_for(db,account)
         email_status='disabled'
-        if ready and (monitoring.email_enabled or account.low_balance_threshold is not None):
+        if ready and monitoring.email_enabled:
             selected=fresh_alert_balance(db,account)
             if selected and (account.low_balance_threshold is None or selected.amount >= account.low_balance_threshold):
                 email_status='not_required'
@@ -81,8 +81,10 @@ def wait_for_completion(ctx,account,timeout,wait=None):
                 if email is None and selected:
                     email=check_low_balance(db,account,run_job_id=job.id)
                     db.commit()
+                if email is not None:
+                    db.refresh(email)
                 ready=email is not None and email.status=='succeeded' and (email.result or {}).get('email_sent') is True
-                email_status='accepted' if ready else 'pending'
+                email_status=('already_notified' if not monitoring.repeat_notifications and email.parent_job_id != job.id else 'accepted') if ready else 'pending'
                 reason=('Email failed. Review this account SMTP settings and retry its email job; browser stays open.'
                     if email and email.status=='failed' else 'Screenshot saved. Waiting for this run balance email acceptance; browser stays open.')
         if ready:

@@ -255,7 +255,7 @@ def parse_statement(ctx: JobContext) -> dict[str, Any]:
     result = {"statement_id": str(st_id), "status": st.processing_status, "rows": pj.rows_extracted,
               "inserted": pj.rows_inserted, "duplicates": pj.rows_duplicate}
     if pj.status == "failed":
-        result["error"] = pj.error
+        raise PermanentJobError(pj.error or "Statement extraction failed")
     return result
 
 
@@ -323,3 +323,5 @@ HANDLERS.update(finzola_fetch=fetch_job, finzola_process=process_job, finzola_de
 
 from app.notifications.account_email import send as send_account_email  # noqa: E402
 HANDLERS["account_email"] = send_account_email
+from app.services.intelligence import run as analyse_statement  # noqa: E402
+HANDLERS["analyse_statement"] = analyse_statement

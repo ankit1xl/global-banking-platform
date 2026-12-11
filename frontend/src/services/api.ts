@@ -64,7 +64,7 @@ export const institutionsApi = {
   countries: () => request<Country[]>('/countries'),
   providers: () => request<Provider[]>('/banks/providers'),
   list: (q: Q = {}) => request<Page<Institution>>('/institutions', { query: q }),
-  create: (b: { name: string; country_code: string; bic?: string; supported_currencies?: string[] }) =>
+  create: (b: { name: string; country_code: string; bic?: string; supported_currencies?: string[]; website?: string; notes?: string }) =>
     request<Institution>('/institutions', { method: 'POST', body: b }),
   remove: (id: string) => request<void>(`/institutions/${id}`, { method: 'DELETE' }),
   connectionMethods: (q: { country: string; institution_id?: string; bank_name?: string }) =>
@@ -88,7 +88,7 @@ export const accountsApi = {
   list: (q: Q = {}) => request<Account[]>('/accounts', { query: q }),
   get: (id: string) => request<Account>(`/accounts/${id}`),
   create: (b: AccountInput) => request<Account>('/accounts', { method: 'POST', body: b }),
-  update: (id: string, b: Omit<Partial<AccountInput>, 'sync_schedule' | 'low_balance_threshold'> & { timezone?: string; sync_schedule?: string | null; low_balance_threshold?: string | null }) =>
+  update: (id: string, b: Omit<Partial<AccountInput>, 'sync_schedule' | 'low_balance_threshold'> & { timezone?: string; sync_schedule?: string | null; low_balance_threshold?: string | null; email_notifications_enabled?: boolean }) =>
     request<Account>(`/accounts/${id}`, { method: 'PATCH', body: b }),
   remove: (id: string) => request<void>(`/accounts/${id}`, { method: 'DELETE' }),
   setAutomation: (id: string, enabled: boolean) =>

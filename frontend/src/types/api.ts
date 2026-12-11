@@ -57,6 +57,10 @@ export interface Country {
 }
 
 export interface Institution {
+  website?: string | null;
+  notes?: string | null;
+  connection_status?: string;
+  connection_methods?: {method:string;label:string;available:boolean;reason:string}[];
   id: UUID;
   name: string;
   country_code: string;
@@ -233,6 +237,7 @@ export interface Statement {
 }
 
 export interface Transaction {
+  verification_status?: string;
   id: UUID;
   account_id: UUID;
   account_name: string | null;

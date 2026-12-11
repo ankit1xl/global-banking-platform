@@ -22,7 +22,7 @@ CSV = b'Date,Description,Debit,Credit,Balance\n2026-01-01,Opening balance,,,1000
 
 
 def configure(client, account, **changes):
-    body = {"verification_wait_seconds": 120, "email_enabled": True,
+    body = {"verification_wait_seconds": 120, "email_enabled": True, "repeat_notifications": True,
             "stale_after_hours": 8760,  # Historical statement fixture: explicitly permit its reporting period.
             "recipients": ["account-alert@example.com"], "capture_statement_screenshot": True,
             "low_balance_threshold": "900"}
@@ -174,8 +174,20 @@ def test_local_scanned_statement_ocr_requires_review(client, owner):
     assert Decimal(statement['parse_confidence']) < Decimal('0.8')
     with session_scope() as db:
         assert db.scalar(select(AutomationJob.id).where(AutomationJob.job_type == 'balance_email')) is None
-    confirmed = client.post(f"/api/v1/statements/{statement['id']}/confirm-extraction")
-    assert confirmed.status_code == 200 and confirmed.json()['processing_status'] == 'processed_with_warnings'
+    # A simple confirmation must not bypass row review for uncertain OCR.
+    assert client.post(f"/api/v1/statements/{statement['id']}/confirm-extraction").status_code == 422
+    from app.models import StatementAnalysis, Transaction
+    with session_scope() as db:
+        analysis = db.scalar(select(StatementAnalysis).where(StatementAnalysis.statement_id == uuid.UUID(statement['id'])))
+        assert analysis is not None
+        assert db.scalar(select(Transaction.id).where(Transaction.account_id == uuid.UUID(account['id']))) is None
+        analysis_id = analysis.id
+        candidate = analysis.result
+    fields = {key: candidate[key] for key in ('currency','opening_balance','closing_balance','period_start','period_end')}
+    fields['rows'] = [{key: row.get(key) for key in ('booking_date','description','reference','debit','credit','running_balance')} for row in candidate['rows']]
+    approved = client.post(f'/api/v1/statement-intelligence/{analysis_id}/review', json={**fields,'account_confirmed':True,'review_note':'Checked the original scanned statement'})
+    assert approved.status_code == 200, approved.text
+    assert client.get(f"/api/v1/statements/{statement['id']}").json()['processing_status'] == 'processed_with_warnings'
     with session_scope() as db:
         assert db.scalar(select(AutomationJob.id).where(AutomationJob.job_type == 'balance_email')) is not None
 

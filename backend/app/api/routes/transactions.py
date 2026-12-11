@@ -5,6 +5,8 @@ import io
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, File, Form, Query, UploadFile
 from fastapi.responses import Response
@@ -29,7 +31,7 @@ SORTS = {"date": Transaction.booking_date, "amount": Transaction.amount, "descri
 
 
 def _filtered(p: Principal, account_id, date_from, date_to, q, direction, status, category_id, min_amount,
-              max_amount, currency, duplicate_suspect, statement_id, archived=False) -> Select:
+              max_amount, currency, duplicate_suspect, statement_id, archived=False, source=None, bank_id=None, verification=None) -> Select:
     s = select(Transaction).where(Transaction.tenant_id == p.tenant_id)
     from app.services.list_archive import scope
     s=scope(s,Transaction,"transactions",p.tenant_id,archived)
@@ -37,6 +39,19 @@ def _filtered(p: Principal, account_id, date_from, date_to, q, direction, status
         s = s.where(Transaction.account_id == account_id)
     if statement_id:
         s = s.where(Transaction.statement_id == statement_id)
+    if source:
+        s = s.where(Transaction.source == source)
+    if bank_id:
+        s = s.where(Transaction.account_id.in_(select(BankAccount.id).where(BankAccount.tenant_id == p.tenant_id, BankAccount.institution_id == bank_id)))
+    if verification:
+        from app.models import Statement
+        approved = select(Statement.id).where(Statement.tenant_id == p.tenant_id, Statement.processing_status.in_(("processed", "processed_with_warnings")), Statement.arithmetic_valid.is_(True))
+        if verification == "statement_derived":
+            s = s.where(Transaction.statement_id.in_(approved))
+        elif verification == "provider_reported":
+            s = s.where(Transaction.source == "provider")
+        elif verification == "needs_review":
+            s = s.where(Transaction.statement_id.is_not(None), Transaction.statement_id.not_in(approved))
     if date_from:
         s = s.where(Transaction.booking_date >= date_from)
     if date_to:
@@ -77,11 +92,12 @@ def list_transactions(db: DB, p: Principal = require("transactions:read"), accou
                       direction: str | None = Query(None, pattern="^(credit|debit)$"), status: str | None = None,
                       category_id: uuid.UUID | None = None, min_amount: Decimal | None = None,
                       max_amount: Decimal | None = None, currency: str | None = None,
-                      duplicate_suspect: bool | None = None, archived: bool = False, sort: str = "date",
+                      duplicate_suspect: bool | None = None, archived: bool = False, sort: str = "date", source: str | None = None,
+                      bank_id: uuid.UUID | None = None, verification: str | None = None,
                       order: str = Query("desc", pattern="^(asc|desc)$"), page: int = Query(1, ge=1),
                       page_size: int = Query(50, ge=1, le=500)) -> dict:
     base = _filtered(p, account_id, date_from, date_to, q, direction, status, category_id, min_amount, max_amount,
-                     currency, duplicate_suspect, statement_id, archived=archived)
+                     currency, duplicate_suspect, statement_id, archived=archived, source=source, bank_id=bank_id, verification=verification)
     sub = base.subquery()
     totals = db.execute(select(func.count(), func.coalesce(func.sum(sub.c.credit), 0),
                                func.coalesce(func.sum(sub.c.debit), 0), func.count(func.distinct(sub.c.currency)))
@@ -94,9 +110,38 @@ def list_transactions(db: DB, p: Principal = require("transactions:read"), accou
                       .offset((page - 1) * page_size).limit(page_size)).all()
     names = _names(db, p.tenant_id)
     out = S.page([S.transaction(t, *names.get(t.account_id, (None, None))) for t in rows], total, page, page_size)
+    from app.models import Statement
+    statements = {st.id: st for st in db.scalars(select(Statement).where(Statement.tenant_id == p.tenant_id,
+        Statement.id.in_([t.statement_id for t in rows if t.statement_id])))}
+    for item, row in zip(out["items"], rows):
+        statement = statements.get(row.statement_id)
+        item["verification_status"] = ("provider_reported" if row.source == "provider" else "statement_derived"
+            if statement and statement.arithmetic_valid and statement.processing_status in ("processed", "processed_with_warnings")
+            else "needs_review" if row.statement_id else "unverified")
     out["totals"] = {"credits": S.money(totals[0]), "debits": S.money(totals[1]),
                      "mixed_currencies": (totals[2] or 0) > 1}
     return out
+
+
+class DuplicateReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["legitimate_repeat", "duplicate_confirmed", "needs_review"]
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+@router.post("/transactions/{transaction_id}/duplicate-review")
+def review_duplicate(transaction_id: uuid.UUID, body: DuplicateReview, db: DB, p: Principal = require("transactions:write")):
+    from datetime import UTC, datetime
+    transaction = db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.tenant_id == p.tenant_id).with_for_update())
+    if transaction is None:
+        raise NotFound("Transaction not found")
+    before = {"duplicate_suspect": transaction.duplicate_suspect, "review": (transaction.raw_data or {}).get("duplicate_review")}
+    transaction.duplicate_suspect = body.decision != "legitimate_repeat"
+    transaction.raw_data = {**(transaction.raw_data or {}), "duplicate_review": {**body.model_dump(), "user_id": str(p.user_id), "at": datetime.now(UTC).isoformat()}}
+    audit(db, action="transaction.duplicate.review", tenant_id=p.tenant_id, actor_user_id=p.user_id, entity_type="transaction", entity_id=transaction.id,
+          before=before, after=body.model_dump())
+    return {"id": str(transaction.id), "duplicate_suspect": transaction.duplicate_suspect, "decision": body.decision,
+            "message": "Decision recorded. Original transaction amounts and source evidence are preserved."}
 
 
 @router.get("/transactions/export")
@@ -167,6 +212,9 @@ def get_transaction(transaction_id: uuid.UUID, db: DB, p: Principal = require("t
     if t is None:
         raise NotFound("Transaction not found")
     out = S.transaction(t, *_names(db, p.tenant_id).get(t.account_id, (None, None)))
+    from app.models.system import SystemSetting
+    provenance = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == p.tenant_id, SystemSetting.key == f"transaction_sources:{t.id}"))
+    out["merged_sources"] = provenance.value.get("sources", []) if provenance else []
     out["raw_data"] = t.raw_data
     out["fingerprint"] = t.fingerprint
     out["provider_transaction_id"] = t.provider_transaction_id

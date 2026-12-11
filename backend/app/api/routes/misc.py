@@ -161,14 +161,23 @@ def put_prefs(body: NotificationPrefsUpdate, db: DB, p: CurrentUser) -> dict:
 au = APIRouter(prefix="/audit-logs", tags=["audit"])
 
 
+@au.get("/actors")
+def audit_actors(db: DB, p: Principal = require("audit:read")):
+    rows = db.execute(select(AuditLog.actor_user_id, AuditLog.actor_label).where(AuditLog.tenant_id == p.tenant_id,
+        AuditLog.actor_user_id.is_not(None)).distinct().order_by(AuditLog.actor_label))
+    return [{"id": str(uid), "name": name or str(uid)} for uid, name in rows]
+
+
 @au.get("")
-def audit_logs(db: DB, p: Principal = require("audit:read"), archived: bool = False, action: str | None = None,
+def audit_logs(db: DB, p: Principal = require("audit:read"), archived: bool = False, action: str | None = None, search: str | None = Query(None, max_length=200),
                entity_type: str | None = None, actor_user_id: uuid.UUID | None = None, outcome: str | None = None,
                date_from: date | None = None, date_to: date | None = None, page: int = Query(1, ge=1),
                page_size: int = Query(50, ge=1, le=200)) -> dict:
     q = select(AuditLog).where(AuditLog.tenant_id == p.tenant_id)
     from app.services.list_archive import scope
     q=scope(q,AuditLog,"audit",p.tenant_id,archived)
+    if search:
+        q = q.where(AuditLog.action.icontains(search, autoescape=True) | AuditLog.actor_label.icontains(search, autoescape=True) | AuditLog.entity_id.icontains(search, autoescape=True))
     if action:
         q = q.where(AuditLog.action.ilike(f"{action}%"))
     if entity_type:

@@ -1,3 +1,4 @@
+import { request } from '@/services/http';
 import { useQuery } from '@tanstack/react-query';
 import { ScrollText, Search } from 'lucide-react';
 import { useState } from 'react';
@@ -14,18 +15,22 @@ import type { AuditEntry } from '@/types/api';
 import { dateTime } from '@/utils/format';
 
 export default function AuditLogs() {
+  const actors = useQuery({ queryKey: ['audit-actors'], queryFn: () => request<{id:string;name:string}[]>('/audit-logs/actors') });
   const [page, setPage] = useState(1);
   const [archived,setArchived]=useState(false);
+  const [search,setSearch]=useState('');
+  const [actor,setActor]=useState('');
+  const [module,setModule]=useState('');
   const [action, setAction] = useState('');
   const [outcome, setOutcome] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [open, setOpen] = useState<AuditEntry | null>(null);
   const da = useDebounce(action);
-  const list = useQuery({ queryKey: ['audit', page, da, outcome, from, to,archived],
-    queryFn: () => auditApi.list({ page, page_size: 50, action: da, outcome, date_from: from, date_to: to,archived }) });
+  const list = useQuery({ queryKey: ['audit', page, da, outcome, from, to,archived, search, actor, module],
+    queryFn: () => auditApi.list({ page, page_size: 50, action: da, outcome, search, actor_user_id: actor || undefined, entity_type: module || undefined, date_from: from, date_to: to,archived }) });
 
-  const exportFilters={action:da,outcome,date_from:from,date_to:to,archived};
+  const exportFilters={action:da,outcome,search,actor_user_id:actor||undefined,entity_type:module||undefined,date_from:from,date_to:to,archived};
   const selection=useTableSelection(JSON.stringify(exportFilters),list.data?.items);
   return (
     <>
@@ -38,6 +43,9 @@ export default function AuditLogs() {
             <Input aria-label="Action" placeholder="Action prefix e.g. auth." className="pl-9" value={action} onChange={(e) => { setAction(e.target.value); setPage(1); }} /></div>
           <Select aria-label="Outcome" value={outcome} onChange={(e) => { setOutcome(e.target.value); setPage(1); }}>
             <option value="">All outcomes</option><option value="success">Success</option><option value="failure">Failure</option></Select>
+          <Input aria-label="Search audit entries" placeholder="Search action, actor or record" value={search} onChange={(e)=>{setSearch(e.target.value);setPage(1);}} />
+          <Select aria-label="Audit user" value={actor} onChange={(e)=>{setActor(e.target.value);setPage(1);}}><option value="">All users</option>{actors.data?.map((a)=><option key={a.id+a.name} value={a.id}>{a.name}</option>)}</Select>
+          <Select aria-label="Audit module" value={module} onChange={(e)=>{setModule(e.target.value);setPage(1);}}><option value="">All modules</option>{['bank_account','statement','transaction','automation_job','user','organization','platform'].map((m)=><option key={m} value={m}>{m.replaceAll('_',' ')}</option>)}</Select>
           <Input aria-label="From date" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} />
           <Input aria-label="To date" type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} />
         </div>

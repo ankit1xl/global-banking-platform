@@ -14,7 +14,7 @@ import { useUi } from '@/stores/ui';
 export const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard:read', end: true },
   { to: '/accounts', label: 'Bank Accounts', icon: Wallet, perm: 'accounts:read' },
-  { to: '/institutions', label: 'Institutions', icon: Landmark, perm: 'accounts:read' },
+  { to: '/institutions', label: 'Banks & Connections', icon: Landmark, perm: 'accounts:read' },
   { to: '/automation', label: 'Automation Center', icon: Workflow, perm: 'automation:read' },
   { to: '/statements', label: 'Statements', icon: FileText, perm: 'statements:read' },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, perm: 'transactions:read' },
@@ -48,9 +48,11 @@ function Brand({ collapsed }: { collapsed?: boolean }) {
 
 function NavItems({ collapsed, onNavigate, unread }: { collapsed?: boolean; onNavigate?: () => void; unread: number }) {
   const can = useAuth((s) => s.can);
+  const groupFor = (to:string) => to === '/automation' ? 'Automation' : ['/analytics','/reports'].includes(to) ? 'Insights' : ['/notifications','/audit-logs','/settings','/integrations/finzola'].includes(to) ? 'Administration' : 'Banking';
+  const visible = NAV.filter((n)=>can(n.perm));
   return (
     <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-2" aria-label="Main navigation">
-      {NAV.filter((n) => can(n.perm)).map((n) => (
+      {['Banking','Automation','Insights','Administration'].filter((group)=>visible.some((n)=>groupFor(n.to)===group)).map((group)=><section key={group} className="mb-3">{!collapsed && <p className="px-2.5 pt-3 pb-2 text-[10px] font-semibold uppercase tracking-widest text-muted">{group}</p>}{visible.filter((n)=>groupFor(n.to)===group).map((n) => (
         <NavLink key={n.to} to={n.to} end={n.end} onClick={onNavigate} title={collapsed ? n.label : undefined}
           className={({ isActive }) => clsx('group relative flex items-center gap-3 rounded-lg px-2.5 py-2 text-[13.5px] font-medium transition-colors',
             isActive ? 'bg-brand-50 text-brand-800 dark:bg-brand-900/40 dark:text-brand-100'
@@ -67,7 +69,7 @@ function NavItems({ collapsed, onNavigate, unread }: { collapsed?: boolean; onNa
             </>
           )}
         </NavLink>
-      ))}
+      ))}</section>)}
     </nav>
   );
 }

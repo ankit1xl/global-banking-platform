@@ -115,7 +115,13 @@ def check_low_balance(db: Session, account: BankAccount, *, run_job_id: uuid.UUI
         if run is None or run.tenant_id != account.tenant_id or run.account_id != account.id:
             raise ValueError("Balance email run must belong to this account")
         ensure_target_emails(db, account, run.created_by)
-    if settings_for(db, account).advanced_alerts:
+    config = settings_for(db, account)
+    if not account.is_demo and not config.repeat_notifications:
+        from app.services.balance_alerts import evaluate
+        return evaluate(db, account, force=True, run_job_id=run_job_id)
+    if not account.is_demo and not config.email_enabled:
+        return
+    if config.advanced_alerts or config.custom_rules:
         from app.services.balance_alerts import evaluate
         evaluate(db, account, suppress_email_types=("below_target", "below_minimum") if run_job_id else ())
         if run_job_id is None:

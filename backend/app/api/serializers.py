@@ -30,7 +30,8 @@ def provider(p: BankProvider) -> dict[str, Any]:
 
 
 def institution(i: Institution) -> dict[str, Any]:
-    return {"id": str(i.id), "name": i.name, "country_code": i.country_code, "bic": i.bic, "logo_url": i.logo_url,
+    from app.integrations.banks.branding import logo_url
+    return {"id": str(i.id), "name": i.name, "country_code": i.country_code, "bic": i.bic, "logo_url": logo_url(i),
             "external_id": i.external_id, "supported_currencies": i.supported_currencies,
             "supports_balances": i.supports_balances, "supports_transactions": i.supports_transactions,
             "supports_statements": i.supports_statements, "is_demo": i.is_demo, "is_custom": i.tenant_id is not None,

@@ -54,8 +54,10 @@ it('Run now uses the saved full workflow and keeps target settings on Automation
     '/automation/run-now': (_url, init) => { submitted = JSON.parse(String(init?.body)); return { run_id: 'r1', jobs_created: 1, message: 'Bank workflow queued' }; },
   });
   renderWithProviders(<Automation />);
+  await userEvent.click(await screen.findByRole('tab', { name: 'Balance Targets & Alerts' }));
   expect(await screen.findByLabelText('Minimum balance target (INR)')).toHaveValue(25000);
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+  await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Run now' }));
   await waitFor(() => expect(submitted).toEqual({ account_ids: ['a1'] }));
   expect(fetch.mock.calls.some(([url]) => String(url).includes('/browser/start'))).toBe(false);

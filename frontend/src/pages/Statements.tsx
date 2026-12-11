@@ -53,6 +53,7 @@ export default function Statements() {
       : <Badge tone={s.arithmetic_valid ? 'success' : 'warning'} dot>{s.arithmetic_valid ? 'Balances' : 'Mismatch'}</Badge> },
     { key: 'dup', header: 'Duplicate', cell: (s) => s.duplicate_of_id ? <Badge tone="warning">Same period</Badge> : <span className="text-muted">—</span> },
     { key: 'dl', header: 'Received', cell: (s) => <span className="text-[13px]">{relative(s.downloaded_at ?? s.created_at)}</span> },
+    { key: 'open', header: 'Saved file', cell: (s) => archived ? <span className="text-muted">Restore to open</span> : <Link className="link text-sm whitespace-nowrap" onClick={(e) => e.stopPropagation()} to={`/statements/${s.id}`}>View / download</Link> },
   ];
 
   return (
@@ -62,6 +63,7 @@ export default function Statements() {
           <Button variant="outline" loading={extract.isPending} onClick={() => extract.mutate(undefined)}>Extract pending statements</Button>
           <Button icon={<Upload className="h-4 w-4" />} onClick={() => setUpload(true)}>Upload statement</Button></>} />
       {extractionMessage && <div className="mb-4"><Notice>{extractionMessage}</Notice></div>}
+      <div className="mb-4"><Notice title="Where are my downloaded statements?">Automation saves original statement files here, organised by bank account. Select an account below, then choose View / download and Download original to save a copy on your computer. Bank screenshots are available separately on the account's Screenshot &amp; balance section. If no statement appears, the bank run has not saved an original statement file yet.</Notice></div>
       <Card className="mb-4">
         <div className="grid gap-4 sm:grid-cols-3 text-sm">
           <div><p className="font-medium">1. Select the right bank account</p><p className="mt-1 text-muted">Upload one or multiple PDFs, Excel files or CSVs for that account.</p></div>

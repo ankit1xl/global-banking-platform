@@ -27,9 +27,13 @@ export function Capabilities({ caps }: { caps: Partial<CapabilityMatrix> }) {
   );
 }
 
-export function MethodCard({ m, selected, current, onSelect }: { m: ConnectionMethodOption; selected: boolean;
-  current?: boolean; onSelect?: () => void }) {
+export function MethodCard({ m, selected, current, onSelect, simple = false }: { m: ConnectionMethodOption; selected: boolean;
+  current?: boolean; onSelect?: () => void; simple?: boolean }) {
   const selectable = !!onSelect && (m.available || m.status === 'provider_setup_required') && !!m.provider_code;
+  if (simple) {
+    const names:Record<string,string>={manual_statement_import:'Upload bank statements',permitted_browser_automation:'Use the saved bank login page',authorised_data_provider:'Connect through a banking partner',official_bank_api:'Direct bank connection'};
+    return <div role={selectable?'radio':undefined} aria-checked={selectable?selected:undefined} tabIndex={selectable?0:undefined} onClick={selectable?onSelect:undefined} onKeyDown={e=>{if(selectable && (e.key==='Enter'||e.key===' ')){e.preventDefault();onSelect?.();}}} className={clsx('rounded-xl border p-4 space-y-3',selected?'border-brand-500 bg-brand-50/40 ring-1 ring-brand-500':'border-line',selectable&&'cursor-pointer')}><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">{names[m.method] ?? m.label}</h4><Badge tone={m.available?'success':'neutral'}>{m.available?'Available':m.status==='provider_setup_required'?'Administrator setup needed':'Not ready for this bank'}</Badge></div><p className="text-sm text-muted">{m.method==='manual_statement_import'?'You download a statement from your bank and upload it here. No bank login opens automatically.':m.method==='permitted_browser_automation'?'The saved profile opens the official bank page when you run a check. You complete QR, password or OTP approval there.':m.automatic?'After partner setup and your approval, this method can collect bank data.':'Choose an available method to continue.'}</p><details onClick={e=>e.stopPropagation()} className="text-xs text-muted"><summary className="cursor-pointer">Connection details</summary><p className="mt-2">{m.label} | {m.provider_name}</p><p className="mt-2">{m.reason}</p>{m.setup_steps.map(step=><p key={step} className="mt-1">{step}</p>)}</details></div>;
+  }
   return (
     <div role={selectable ? 'radio' : undefined} aria-checked={selectable ? selected : undefined} tabIndex={selectable ? 0 : undefined}
       onClick={selectable ? onSelect : undefined}

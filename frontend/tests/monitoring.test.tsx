@@ -30,7 +30,7 @@ describe('Account monitoring', () => {
         username: 'sender@example.com', security: 'starttls', password_saved: true };
     } });
     renderWithProviders(<AccountMailSettings accountId="a1" />);
-    await userEvent.click(screen.getByText('Sender email / SMTP for this account'));
+    expect(screen.getByText('Custom sender / SMTP (optional)')).toBeInTheDocument();
     expect(await screen.findByLabelText('SMTP app password')).toHaveValue('');
     await userEvent.click(screen.getByRole('button', { name: 'Save account sender' }));
     await waitFor(() => expect(saved?.host).toBe('smtp.example.com'));
@@ -86,7 +86,7 @@ describe('Account monitoring', () => {
     await user.clear(wait);
     await user.type(wait, '120');
     await user.type(screen.getByLabelText(/alert email recipients/i), 'first@example.com, second@example.com');
-    await user.click(screen.getByRole('checkbox', { name: /email every completed automation run/i }));
+    await user.click(screen.getByRole('checkbox', { name: /enable balance alert emails/i }));
     await user.click(screen.getByRole('button', { name: /save monitoring/i }));
     await waitFor(() => expect(saved).toMatchObject({ low_balance_threshold: '5000', verification_wait_seconds: 120,
       email_enabled: true, recipients: ['first@example.com', 'second@example.com'] }));
@@ -100,12 +100,13 @@ describe('Account monitoring', () => {
     expect(await screen.findByLabelText(/minimum balance target/i)).toBeDisabled();
     expect(screen.queryByRole('button', { name: /save monitoring/i })).toBeNull();
   });
-  it('shows SMTP fields immediately and queues only a verified-balance email request',async()=>{
+  it('opens optional SMTP setup and queues only a verified-balance email request',async()=>{
     signIn();let requested=false;
     mockFetch({'/accounts/a1/monitoring':{...settings,email_configured:true,email_enabled:true,recipients:['recipient@example.com']},
       '/accounts/a1/mail-settings':{configured:true,host:'smtp.example.com',port:587,sender:'sender@example.com',username:'',security:'starttls',password_saved:true},
       '/accounts/a1/send-balance-report':()=>{requested=true;return {created:true,job_id:'mail-1'};}});
     renderWithProviders(<MonitoringControls account={account} editable />);
+    await userEvent.click(screen.getByText('Sender email setup (optional override)'));
     expect(await screen.findByLabelText('SMTP host')).toBeVisible();
     const button=await screen.findByRole('button',{name:'Send latest verified balance'});
     await waitFor(()=>expect(button).toBeEnabled());

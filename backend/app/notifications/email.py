@@ -28,7 +28,7 @@ def send_balance_email(ctx):
     if account is None or account.is_demo or account.low_balance_threshold is None:
         return {"skipped": "Monitoring unavailable for this account"}
     monitoring = settings_for(db, account)
-    if not monitoring.email_enabled and not required:
+    if not monitoring.email_enabled:
         return {"skipped": "Email alerts disabled"}
     balance = db.scalar(select(AccountBalance).where(AccountBalance.id == uuid.UUID(job.payload["balance_id"]),
         AccountBalance.tenant_id == job.tenant_id, AccountBalance.account_id == account.id))
@@ -57,6 +57,7 @@ def send_balance_email(ctx):
     ctx.progress(30, "Sending balance warning email" if below_target else "Sending balance report email")
     message = EmailMessage()
     message["Subject"] = "Bank account balance below target" if below_target else "Bank account balance report: target met"
+    message.replace_header("Subject", message["Subject"] + f" | {getattr(getattr(account, 'institution', None), 'name', 'Bank')} | {account.nickname}")
     message["From"] = settings.smtp_from
     message["To"] = "undisclosed-recipients:;"
     message["Message-ID"] = f"<balance-alert-{job.id}@local.banking>"
@@ -70,6 +71,15 @@ def send_balance_email(ctx):
         "A statement closing balance describes its statement date, not a live balance.\n"
         "Open the account in your banking software to review the source.\n")
     message.add_alternative(balance_html(account, balance, below_target=below_target), subtype="html")
+    from app.notifications.evidence import attach_run_evidence, attach_bank_logo
+    attach_bank_logo(db, account, message)
+    attach_run_evidence(db, job, account, balance, message)
+    accepted = set((job.payload or {}).get("smtp_accepted", []))
+    pending = [recipient for recipient in recipients if recipient not in accepted]
+    result = {"email_sent": True, "recipient_count": len(recipients), "balance_as_of": balance.as_of.isoformat(),
+              "balance_status": "below_target" if below_target else "target_met", "status": "accepted_by_smtp"}
+    if not pending:
+        return result
     try:
         transport = smtplib.SMTP_SSL if settings.smtp_security == "ssl" else smtplib.SMTP
         kwargs = {"context": ssl.create_default_context()} if settings.smtp_security == "ssl" else {}
@@ -78,10 +88,12 @@ def send_balance_email(ctx):
                 smtp.starttls(context=ssl.create_default_context())
             if settings.smtp_username:
                 smtp.login(settings.smtp_username, settings.smtp_password)
-            refused = smtp.send_message(message, to_addrs=recipients)
+            refused = smtp.send_message(message, to_addrs=pending)
+            accepted.update(recipient for recipient in pending if recipient not in refused)
+            job.payload = {**job.payload, "smtp_accepted": sorted(accepted)}
+            db.commit()
             if refused:
                 raise ConfigurationMissing("Some recipients were refused; review delivery before retrying")
     except (smtplib.SMTPException, OSError):
         raise ProviderUnavailable("SMTP delivery failed; check the mail server configuration") from None
-    return {"email_sent": True, "recipient_count": len(recipients), "balance_as_of": balance.as_of.isoformat(),
-            "balance_status": "below_target" if below_target else "target_met"}
+    return result

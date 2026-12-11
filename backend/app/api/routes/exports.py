@@ -41,6 +41,11 @@ class Filters(BaseModel):
     duplicate_suspect: bool | None=None
     action: str | None=Field(None,max_length=200)
     outcome: str | None=Field(None,max_length=30)
+    actor_user_id: uuid.UUID | None=None
+    entity_type: str | None=Field(None,max_length=100)
+    search: str | None=Field(None,max_length=200)
+    bank_id: uuid.UUID | None=None
+    verification: str | None=Field(None,max_length=40)
 
 class ExportRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -73,7 +78,7 @@ def selection_query(resource,model,p,f,ids=None):
     elif resource=='transactions':
         from app.api.routes.transactions import _filtered
         query=_filtered(p,f.account_id,f.date_from,f.date_to,f.q,f.direction,f.status,f.category_id,
-            f.min_amount,f.max_amount,f.currency,f.duplicate_suspect,f.statement_id,archived=f.archived)
+            f.min_amount,f.max_amount,f.currency,f.duplicate_suspect,f.statement_id,archived=f.archived,source=f.source,bank_id=f.bank_id,verification=f.verification)
     else:
         if f.account_id and resource!='audit':
             query=query.where((BankAccount.id if resource=='balances' else model.account_id)==f.account_id)
@@ -86,6 +91,12 @@ def selection_query(resource,model,p,f,ids=None):
             if f.run_id:
                 query=query.where(AutomationJob.run_id==f.run_id)
         if resource=='audit':
+            if f.actor_user_id:
+                query=query.where(AuditLog.actor_user_id==f.actor_user_id)
+            if f.entity_type:
+                query=query.where(AuditLog.entity_type==f.entity_type)
+            if f.search:
+                query=query.where(AuditLog.action.icontains(f.search,autoescape=True)|AuditLog.actor_label.icontains(f.search,autoescape=True)|AuditLog.entity_id.icontains(f.search,autoescape=True))
             if f.action:
                 query=query.where(AuditLog.action.ilike(f.action+'%'))
             if f.outcome:

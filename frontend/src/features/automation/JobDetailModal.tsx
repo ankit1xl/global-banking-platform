@@ -26,6 +26,8 @@ export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClo
   const resume = useAction(() => automationApi.resumeJob(jobId!, otp || undefined), { invalidate: inv, success: 'Job resumed',
     onSuccess: () => setOtp('') });
   const j = q.data;
+  const statementIds = Array.isArray(j?.result?.statement_ids)
+    ? j.result.statement_ids.filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) : [];
 
   return (
     <Modal open={!!jobId} onClose={onClose} size="xl" title={j ? `${JOB_LABELS[j.job_type] ?? j.job_type}${j.account_name ? ` · ${j.account_name}` : ''}` : 'Job'}
@@ -68,6 +70,12 @@ export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClo
           ]} />
           {j.error_message && j.status !== 'awaiting_user' && <Notice tone={j.status === 'failed' ? 'danger' : 'warning'} title="Error details">{j.error_message}</Notice>}
           {j.account_id&&<div className="flex flex-wrap gap-3 text-sm"><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#bank-check`}>Account screenshot &amp; balance</Link><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#smtp`}>SMTP settings &amp; recipients</Link><Link className="link" onClick={onClose} to="/audit-logs#mail-activity">Email delivery status</Link></div>}
+          {j.account_id && <Notice title="Saved statements">
+            <p>Downloaded statement files are saved in this application's Statements section under this bank account. Open a file and choose Download original to save a copy on your computer.</p>
+            <div className="mt-2 flex flex-wrap gap-3"><Link className="link" onClick={onClose} to={`/statements?account_id=${j.account_id}`}>View saved statements for this account</Link>
+              {statementIds.map((id, index) => <Link key={id} className="link" onClick={onClose} to={`/statements/${id}`}>Open this run's statement {index + 1}</Link>)}</div>
+            {statementIds.length === 0 && <p className="mt-2 text-muted">This job has no statement file linked yet. A bank screenshot is separate from a downloaded statement; use Account screenshot &amp; balance above to see it.</p>}
+          </Notice>}
           {Object.keys(j.result ?? {}).length > 0 && (
             <div><p className="label">Result</p>
               <div className="flex flex-wrap gap-2">{Object.entries(j.result).map(([k, v]) => (

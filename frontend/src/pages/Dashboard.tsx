@@ -3,18 +3,20 @@ import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Banknote, Building2, CheckC
   Landmark, Play, Wallet, Workflow } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
-import { ConfirmDialog } from '@/components/ui/Modal';
+import { Modal } from '@/components/ui/Modal';
 import { Badge, Button, Card, CardHeader, StatusBadge } from '@/components/ui/primitives';
 import { Notice, PageHeader, StatCard } from '@/components/ui/layout';
 import { CardsSkeleton, EmptyState, ErrorState } from '@/components/ui/States';
 import { BalanceArea, Donut, FlowBars, HBars, RateLine } from '@/features/charts/Charts';
 import { useAction } from '@/hooks/useMutationToast';
-import { analyticsApi, automationApi } from '@/services/api';
+import { accountsApi, analyticsApi, automationApi } from '@/services/api';
 import { useAuth } from '@/stores/auth';
 import { dateTime, money, num, relative } from '@/utils/format';
 
 export default function Dashboard() {
   const [confirmRun, setConfirmRun] = useState(false);
+  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
+  const accounts = useQuery({queryKey:['accounts'],queryFn:()=>accountsApi.list(),enabled:confirmRun});
   const navigate = useNavigate();
   const can = useAuth((s) => s.can);
   const summary = useQuery({ queryKey: ['analytics', 'summary'], queryFn: () => analyticsApi.summary(), refetchInterval: 60_000 });
@@ -23,7 +25,7 @@ export default function Dashboard() {
   const monthly = useQuery({ queryKey: ['analytics', 'monthly'], queryFn: () => analyticsApi.monthly(12) });
   const dist = useQuery({ queryKey: ['analytics', 'dist'], queryFn: () => analyticsApi.distributions() });
   const perf = useQuery({ queryKey: ['analytics', 'perf'], queryFn: () => analyticsApi.reconPerformance(12) });
-  const runNow = useAction(() => automationApi.runNow(), { success: (r) => r.message ?? `${r.jobs_created} bank request(s) queued`,
+  const runNow = useAction(() => { if (!selectedAccounts.length) throw new Error('Choose at least one bank account.'); return automationApi.runNow(selectedAccounts); }, { success: (r) => r.message ?? `${r.jobs_created} bank request(s) queued`,
     invalidate: [['automation'], ['jobs']], onSuccess: () => setConfirmRun(false) });
 
   if (summary.isError) return <Card><ErrorState error={summary.error} onRetry={() => summary.refetch()} /></Card>;
@@ -198,8 +200,12 @@ export default function Dashboard() {
             : <EmptyState title="No reconciliation runs yet" body="Runs appear here once statements have been reconciled." />}
         </Card>
       </div>
-      <ConfirmDialog open={confirmRun} onClose={() => setConfirmRun(false)} onConfirm={() => runNow.mutate(undefined)} loading={runNow.isPending}
-        title="Check connected banks now?" confirmLabel="Check now" body="This queues real bank requests immediately. Complete any authentication in the official bank window. Continue?" />
+      <Modal open={confirmRun} onClose={()=>setConfirmRun(false)} title="Choose banks to run collection" description="Select one or multiple accounts. Only these accounts will run; bank approval may be required.">
+        <div className="space-y-3"><div className="flex flex-wrap gap-3"><Button variant="outline" onClick={()=>setSelectedAccounts(accounts.data?.filter(a=>!a.is_demo).map(a=>a.id) ?? [])}>Select all accounts</Button><Button variant="ghost" onClick={()=>setSelectedAccounts([])}>Clear selection</Button></div>
+        {accounts.isLoading && <p>Loading your bank accounts...</p>}{accounts.error && <Notice tone="danger">{accounts.error.message}</Notice>}
+        {accounts.data?.filter(a=>!a.is_demo).map(a=><label key={a.id} className="flex items-start gap-3 rounded-xl border border-line p-4"><input type="checkbox" checked={selectedAccounts.includes(a.id)} onChange={e=>setSelectedAccounts(e.target.checked?[...selectedAccounts,a.id]:selectedAccounts.filter(id=>id!==a.id))}/><span><strong className="block">{a.institution.name}</strong><span className="block text-sm">{a.nickname} ? {a.account_number_masked}</span><span className="text-xs text-muted">{a.country_code} ? {a.currency} ? {a.account_type.replaceAll('_',' ')}</span></span></label>)}
+        {runNow.error && <Notice tone="danger">{runNow.error.message}</Notice>}<Button disabled={!selectedAccounts.length} loading={runNow.isPending} onClick={()=>runNow.mutate(undefined)}>Run {selectedAccounts.length} selected account(s)</Button></div>
+      </Modal>
     </>
   );
 }

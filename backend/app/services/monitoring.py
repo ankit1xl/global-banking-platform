@@ -1,6 +1,7 @@
 """Account-scoped monitoring settings, separate from bank credentials."""
 from decimal import Decimal
 from typing import Literal
+import uuid
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from sqlalchemy import select
 
@@ -8,14 +9,27 @@ from app.core.config import get_settings
 from app.models.system import SystemSetting
 
 
+class CustomBalanceRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:16], pattern="^[a-f0-9]{16}$")
+    name: str = Field(min_length=2, max_length=80)
+    severity: Literal["info", "warning", "critical", "emergency"] = "warning"
+    condition: Literal["below", "above"] = "below"
+    threshold: Decimal = Field(ge=0, max_digits=20, decimal_places=4)
+    enabled: bool = True
+
+
 class MonitoringSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     verification_wait_seconds: int = Field(default=600, ge=60, le=720)
     email_enabled: bool = False
+    repeat_notifications: bool = False
+    use_default_recipient: bool = False
     recipients: list[EmailStr] = Field(default_factory=list, max_length=10)
     capture_statement_screenshot: bool = True
     bank_login_method: Literal["password", "qr"] = "password"
     advanced_alerts: bool = False
+    custom_rules: list[CustomBalanceRule] = Field(default_factory=list, max_length=20)
     maximum_balance: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=4)
     target_balance: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=4)
     alert_below_target: bool = True
@@ -28,7 +42,9 @@ class MonitoringSettings(BaseModel):
 
     @model_validator(mode="after")
     def require_recipient(self):
-        if self.email_enabled and not self.recipients:
+        if len({r.id for r in self.custom_rules}) != len(self.custom_rules):
+            raise ValueError("Each custom alert must have a unique ID")
+        if self.email_enabled and not self.recipients and not self.use_default_recipient:
             raise ValueError("Add an account-specific email recipient before enabling email alerts")
         return self
 
@@ -40,7 +56,9 @@ class MonitoringUpdate(MonitoringSettings):
 def settings_for(db, account) -> MonitoringSettings:
     row = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == account.tenant_id,
         SystemSetting.key == f"account_monitoring:{account.id}"))
-    return MonitoringSettings.model_validate(row.value) if row else MonitoringSettings(
+    # Existing saved accounts retain the per-run policy explicitly requested before
+    # repeat controls existed. New accounts default to state transitions only.
+    return MonitoringSettings.model_validate({"repeat_notifications": True, **row.value}) if row else MonitoringSettings(
         verification_wait_seconds=get_settings().browser_login_timeout_seconds)
 
 
@@ -85,6 +103,10 @@ def target_recipients(db, account, user_id=None):
 def ensure_target_emails(db, account, user_id=None):
     settings = settings_for(db, account)
     if account.is_demo or account.low_balance_threshold is None:
+        return settings
+    row = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == account.tenant_id,
+        SystemSetting.key == f"account_monitoring:{account.id}"))
+    if row and "repeat_notifications" in row.value and not settings.email_enabled:
         return settings
     recipients = target_recipients(db, account, user_id)
     if recipients and (not settings.email_enabled or not settings.recipients):

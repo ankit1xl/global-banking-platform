@@ -1,5 +1,6 @@
 from app.models.automation import AutomationJob, AutomationJobLog, AutomationSettings
 from app.models.platform import SaasPlan, TenantSubscription, PlatformSetting
+from app.models.intelligence import StatementAnalysis
 from app.models.schedules import Schedule, ScheduleAccount, BalanceAlert
 from app.models.banking import (AccountBalance, AccountConsent, BankAccount, BankConnection, BankProvider, Country,
                                 ExchangeRate, Institution)
@@ -11,6 +12,7 @@ from app.models.transactions import BookEntry, Transaction, TransactionCategory
 from app.models.finzola import FinzolaRecord, FinzolaMapping, FinzolaItem, FinzolaDestination, FinzolaDelivery
 
 __all__ = [
+    "StatementAnalysis",
     "SaasPlan", "TenantSubscription", "PlatformSetting",
     "Schedule", "ScheduleAccount", "BalanceAlert",
     "FinzolaRecord", "FinzolaMapping", "FinzolaItem", "FinzolaDestination", "FinzolaDelivery",

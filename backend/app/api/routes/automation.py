@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Query
 from sqlalchemy import func, select
@@ -105,6 +105,7 @@ def retry_failed(db: DB, p: Principal = require("automation:manage")) -> dict:
 @router.get("/jobs")
 def list_jobs(db: DB, p: Principal = require("automation:read"), archived: bool = False, status: str | None = None,
               job_type: str | None = None, account_id: uuid.UUID | None = None, run_id: uuid.UUID | None = None,
+              date_from: date | None = None, date_to: date | None = None,
               page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200)) -> dict:
     q = select(AutomationJob).where(AutomationJob.tenant_id == p.tenant_id)
     from app.services.list_archive import scope
@@ -117,6 +118,10 @@ def list_jobs(db: DB, p: Principal = require("automation:read"), archived: bool 
         q = q.where(AutomationJob.account_id == account_id)
     if run_id:
         q = q.where(AutomationJob.run_id == run_id)
+    if date_from:
+        q = q.where(AutomationJob.created_at >= datetime.combine(date_from, datetime.min.time(), UTC))
+    if date_to:
+        q = q.where(AutomationJob.created_at < datetime.combine(date_to+timedelta(days=1), datetime.min.time(), UTC))
     total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
     rows = db.scalars(q.order_by(AutomationJob.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     names = _names(db, p.tenant_id)

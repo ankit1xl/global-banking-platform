@@ -56,6 +56,9 @@ def seed_reference_data(db: Session) -> None:
                 setattr(prov, k, v)
     db.flush()
 
+    from app.integrations.banks.uae import seed as seed_uae
+    seed_uae(db)
+
 
 def seed_demo_institutions(db: Session) -> None:
     from app.integrations.providers.demo import DEMO_INSTITUTIONS

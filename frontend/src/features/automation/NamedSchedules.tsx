@@ -108,18 +108,19 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
         {save.error && <Notice tone="danger">{errorText(save.error)}</Notice>}
         {isBank && <Notice>Saving keeps this schedule stopped. A bank check starts only after you choose Start or confirm Check now.</Notice>}
         <Field label="Schedule name"><Input placeholder="For example: Morning bank check" maxLength={120} value={form.name} onChange={(e) => patch({ name: e.target.value })} /></Field>
+        <Field label="Schedule country" hint="Choose the country first. Only bank accounts in this country are offered. Time zones follow the selected country."><Select value={form.country} onChange={e=>{const c=options.data?.countries.find(c=>c.code===e.target.value);patch({country:e.target.value,timezone:c?.timezones[0] ?? 'UTC',account_ids:[]});}}>{options.data?.countries.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</Select></Field>
         <fieldset className="rounded-xl border border-line p-3 space-y-2"><legend className="px-1 text-sm font-medium">Bank accounts</legend>
           {accounts.isLoading && <p className="text-sm text-muted">Loading your accounts…</p>}
           {accounts.error && <Notice tone="danger">Accounts could not load. <Button type="button" size="sm" onClick={() => accounts.refetch()}>Try again</Button></Notice>}
           {accounts.data?.length === 0 && <p className="text-sm text-muted">Add your bank account from Accounts first.</p>}
-          {accounts.data?.filter((a) => !a.is_demo).map((a) => <label key={a.id} className="flex items-center gap-3 rounded-lg p-2 hover:bg-surface-2 cursor-pointer">
+          {accounts.data?.filter((a) => !a.is_demo && a.country_code === form.country).map((a) => <label key={a.id} className="flex items-center gap-3 rounded-lg p-2 hover:bg-surface-2 cursor-pointer">
             <input type="checkbox" checked={form.account_ids.includes(a.id)} onChange={(e) => {
               const ids = e.target.checked ? [...form.account_ids, a.id] : form.account_ids.filter((id) => id !== a.id);
               const country = options.data?.countries.find((c) => c.code === a.country_code);
               patch({ account_ids: ids, ...(e.target.checked && form.account_ids.length === 0 && country ? {
                 country: country.code, timezone: a.timezone || country.timezones[0],
               } : {}) });
-            }} /><span>{a.nickname} <span className="text-xs text-muted">{a.account_number_masked}</span></span></label>)}
+            }} /><span>{a.institution.name} ? {a.nickname} <span className="text-xs text-muted">{a.account_number_masked} ? {a.currency}</span></span></label>)}
         </fieldset>
         <div className="grid sm:grid-cols-2 gap-3">
           <Field label="Start date" hint="First day this schedule is allowed to run."><Input required type="date" value={form.start_date} onChange={(e) => patch({ start_date: e.target.value })} /></Field>
@@ -127,7 +128,7 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
           <Field label="How often?"><Select value={form.frequency} onChange={(e) => patch({ frequency: e.target.value })}>
             {frequencies.filter(([v]) => isBank || ['daily', 'weekly', 'monthly', 'custom'].includes(v)).map(([v, name]) => <option key={v} value={v}>{name}</option>)}</Select></Field>
           <Field label="Run time" hint="For example, 09:30 means 9:30 AM in the time zone below."><Input required type="time" value={form.start_time} onChange={(e) => patch({ start_time: e.target.value })} /></Field>
-          <Field label="Time zone" hint="India: choose Asia/Kolkata (IST)."><Select value={form.timezone} onChange={(e) => patch({ timezone: e.target.value })}>
+          <Field label="Time zone" hint="Run times use this country?s local time zone."><Select value={form.timezone} onChange={(e) => patch({ timezone: e.target.value })}>
             {Array.from(new Set([form.timezone, ...(options.data?.countries.find((c) => c.code === form.country)?.timezones ?? [])])).map((tz) => <option key={tz}>{tz}</option>)}</Select></Field>
           {form.frequency === 'weekly' && <fieldset><legend className="label">Days of the week</legend><div className="flex flex-wrap gap-3">
             {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day, i) => <label key={day} className="text-sm"><input type="checkbox" checked={form.weekdays.includes(i)} onChange={(e) => patch({ weekdays: e.target.checked ? [...form.weekdays, i] : form.weekdays.filter((d) => d !== i) })} /> {day}</label>)}
@@ -144,7 +145,7 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
           <Toggle label="Enable scheduled delivery" checked={form.enabled} onChange={(v) => patch({ enabled: v })} />
         </div>}
         <details className="rounded-xl border border-line p-3"><summary className="cursor-pointer text-sm font-medium">More options (optional)</summary><div className="grid sm:grid-cols-2 gap-3 mt-4">
-          <Field label="Country"><Select value={form.country} onChange={(e) => { const c = options.data?.countries.find((c) => c.code === e.target.value); patch({ country: e.target.value, timezone: c?.timezones[0] ?? 'UTC' }); }}>{options.data?.countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Select></Field>
+
           <Field label="Maximum attempts"><Input type="number" min={1} max={10} value={form.max_attempts} onChange={(e) => patch({ max_attempts: +e.target.value })} /></Field>
           <Field label="Retry delay (seconds)"><Input type="number" min={5} max={3600} value={form.retry_delay_seconds} onChange={(e) => patch({ retry_delay_seconds: +e.target.value })} /></Field>
           <Field label="Execution timeout (seconds)"><Input type="number" min={60} max={7200} value={form.timeout_seconds} onChange={(e) => patch({ timeout_seconds: +e.target.value })} /></Field>

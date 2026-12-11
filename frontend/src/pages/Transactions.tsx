@@ -1,3 +1,5 @@
+import { StatementIntelligence } from '@/features/statements/StatementIntelligence';
+import Reconciliation from '@/pages/Reconciliation';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeftRight, Download, FileSpreadsheet, Filter, Search, Tags, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -6,22 +8,25 @@ import { Badge, Button, Card, DemoBadge, Field, Input, Select, StatusBadge } fro
 import { TableExport, useTableSelection } from '@/components/ui/TableExport';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { Modal } from '@/components/ui/Modal';
-import { KeyValue, PageHeader } from '@/components/ui/layout';
+import { KeyValue, PageHeader, Tabs } from '@/components/ui/layout';
 import { EmptyState, TableSkeleton } from '@/components/ui/States';
 import { DebitCredit, Money } from '@/components/Money';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useAction } from '@/hooks/useMutationToast';
 import { accountsApi, statementsApi, transactionsApi } from '@/services/api';
-import { download } from '@/services/http';
+import { download, request } from '@/services/http';
 import { useAuth } from '@/stores/auth';
 import type { Transaction } from '@/types/api';
 import { date } from '@/utils/format';
 
-const FILTER_KEYS = ['account_id', 'date_from', 'date_to', 'direction', 'status', 'category_id', 'min_amount', 'max_amount', 'duplicate_suspect'];
+const FILTER_KEYS = ['account_id', 'date_from', 'date_to', 'direction', 'status', 'category_id', 'min_amount', 'max_amount', 'duplicate_suspect', 'currency', 'source', 'bank_id', 'verification'];
 
 function TxDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const q = useQuery({ queryKey: ['tx', id], queryFn: () => transactionsApi.get(id!), enabled: !!id });
   const t = q.data;
+  const can = useAuth((s) => s.can);
+  const [decision, setDecision] = useState('legitimate_repeat'); const [reason, setReason] = useState('');
+  const review = useAction(() => request(`/transactions/${id}/duplicate-review`, {method:'POST',body:{decision,reason}}), {success:'Duplicate review recorded; original transaction retained',invalidate:[['transactions'],['tx',id]]});
   return (
     <Modal open={!!id} onClose={onClose} size="lg" title="Transaction" description="Bank-reported values are immutable; workflow fields (category, reconciliation) are tracked separately.">
       {!t ? <TableSkeleton rows={4} /> : (
@@ -38,6 +43,8 @@ function TxDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
             { label: 'Source', value: t.source }, { label: 'Provider ID', value: t.provider_transaction_id ?? '—' },
             { label: 'Duplicate suspect', value: t.duplicate_suspect ? 'Yes — review' : 'No' },
           ]} />
+          {can('transactions:write') && <form className="space-y-3 rounded-xl border border-line p-4" onSubmit={(e)=>{e.preventDefault();review.mutate(undefined);}}><p className="font-medium text-sm">Duplicate review</p><Select aria-label="Duplicate decision" value={decision} onChange={(e)=>setDecision(e.target.value)}><option value="legitimate_repeat">Legitimate repeat ? clear warning</option><option value="duplicate_confirmed">Confirmed duplicate ? retain evidence</option><option value="needs_review">Needs further review</option></Select><Input required minLength={3} aria-label="Duplicate review reason" placeholder="Reason for your decision" value={reason} onChange={(e)=>setReason(e.target.value)} /><Button type="submit" loading={review.isPending}>Save review decision</Button></form>}
+          {!!(t as Transaction & {merged_sources?:unknown[]}).merged_sources?.length && <div><p className="label">Automatically merged import sources</p><pre className="rounded-xl bg-surface-2 p-3 text-xs overflow-auto">{JSON.stringify((t as Transaction & {merged_sources?:unknown[]}).merged_sources,null,2)}</pre></div>}
           <div><p className="label">Original extracted values</p>
             <pre className="rounded-xl bg-surface-2 p-3 text-[12px] font-mono overflow-x-auto">{JSON.stringify(t.raw_data, null, 2)}</pre></div>
           <p className="text-[11px] text-muted font-mono break-all">Fingerprint {t.fingerprint}</p>
@@ -49,6 +56,7 @@ function TxDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
 
 export default function Transactions() {
   const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') ?? 'all';
   const [q, setQ] = useState(params.get('q') ?? '');
   const [page, setPage] = useState(1);
   const [archived,setArchived]=useState(false);
@@ -64,8 +72,8 @@ export default function Transactions() {
   const statements = useQuery({ queryKey: ['transaction-statements', filters.account_id],
     queryFn: () => statementsApi.list({ account_id: filters.account_id, page_size: 5 }), refetchInterval: 10000 });
   const cats = useQuery({ queryKey: ['categories'], queryFn: transactionsApi.categories });
-  const list = useQuery({ queryKey: ['transactions', filters, dq, page, sort,archived], refetchInterval: 10000, placeholderData: (p) => p,
-    queryFn: () => transactionsApi.list({ ...filters, q: dq, page, page_size: 50,archived, sort: sort.key, order: sort.order }) });
+  const list = useQuery({ queryKey: ['transactions', filters, dq, page, sort,archived, tab], refetchInterval: 10000, placeholderData: (p) => p,
+    queryFn: () => transactionsApi.list({ ...filters, ...(tab === 'duplicates' ? { duplicate_suspect: true } : {}), q: dq, page, page_size: 50,archived, sort: sort.key, order: sort.order }) });
   const bulk=useTableSelection(JSON.stringify({...filters,q:dq,archived}),list.data?.items);
   const selected=bulk.all?new Set<string>():bulk.selected;
   const setSelected=bulk.onSelect;
@@ -90,6 +98,7 @@ export default function Transactions() {
     { key: 'category', header: 'Category', cell: (t) => t.category ? <span className="inline-flex items-center gap-1.5 text-[13px]">
       <span className="h-2 w-2 rounded-full" style={{ background: t.category.colour }} />{t.category.name}</span> : <span className="text-muted text-[13px]">—</span> },
     { key: 'source', header: 'Evidence', cell: (t) => t.statement_id ? <Link className="text-brand-600 underline" to={`/statements/${t.statement_id}`} onClick={(e) => e.stopPropagation()}>Statement &amp; screen</Link> : <span>{t.source}</span> },
+    { key: 'verification', header: 'Verification', cell: (t) => <span className="text-xs">{(t.verification_status ?? 'unverified').replaceAll('_', ' ')}</span> },
     { key: 'recon', header: 'Reconciliation', cell: (t) => <StatusBadge status={t.reconciliation_status} /> },
   ];
 
@@ -101,6 +110,15 @@ export default function Transactions() {
           <Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={() => download('/transactions/export', exportQuery('csv', false), 'transactions.csv')}>CSV</Button>
           <Button variant="outline" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => download('/transactions/export', exportQuery('xlsx', false), 'transactions.xlsx')}>Excel</Button>
         </>} />
+      <div className="mb-3 rounded-xl border border-line bg-surface-2 p-3 text-sm">Exact transaction re-imports are merged automatically across statements and feeds. Original source references are retained. Different payments with the same amount stay separate for review.</div><Tabs value={tab} onChange={(value) => { params.set('tab', value); setParams(params); setPage(1); }} tabs={[
+        { value: 'all', label: 'All Transactions' }, { value: 'intelligence', label: 'AI Statement Intelligence' }, { value: 'reconciliation', label: 'Reconciliation' },
+        { value: 'duplicates', label: 'Duplicate Transactions' }, { value: 'review', label: 'Review Required' },
+      ]} />
+      {tab === 'intelligence' && <StatementIntelligence />}
+      {tab === 'review' && <StatementIntelligence reviewOnly />}
+      {tab === 'reconciliation' && <div className="mt-4"><Reconciliation /></div>}
+      <section hidden={!['all', 'duplicates'].includes(tab)} className="mt-4">
+      {tab === 'duplicates' && <Card className="mb-4">Potential duplicates are retained for review. Equal amounts alone never justify deleting a bank transaction.</Card>}
       {data?.total === 0 && !activeCount && !dq && <Card className="mb-4">
         <p className="font-medium">Transactions come from extracted bank rows</p>
         <p className="text-sm text-muted">A balance screenshot alone does not contain transaction history. Open the source statement below to unlock or review extraction. Exact repeated imports merge automatically; possible duplicates stay flagged for review.</p>
@@ -120,6 +138,12 @@ export default function Transactions() {
               <option value="">All accounts</option>{accounts.data?.map((a) => <option key={a.id} value={a.id}>{a.nickname}</option>)}</Select>
             <Button variant={activeCount ? 'secondary' : 'outline'} icon={<Filter className="h-4 w-4" />} onClick={() => setShowFilters((v) => !v)}>
               Filters{activeCount ? ` (${activeCount})` : ''}</Button>
+          </div>
+          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <Select aria-label="Transaction bank" value={filters.bank_id ?? ''} onChange={(e)=>setF('bank_id',e.target.value)}><option value="">All banks</option>{[...new Map((accounts.data??[]).map((a)=>[a.institution.id,a.institution])).values()].map((i)=><option key={i.id} value={i.id}>{i.name}</option>)}</Select>
+            <Select aria-label="Transaction currency" value={filters.currency ?? ''} onChange={(e)=>setF('currency',e.target.value)}><option value="">All currencies (totals kept separate)</option>{[...new Set(accounts.data?.map((a)=>a.currency)??[])].map((c)=><option key={c}>{c}</option>)}</Select>
+            <Select aria-label="Transaction source" value={filters.source ?? ''} onChange={(e)=>setF('source',e.target.value)}><option value="">All sources</option><option value="provider">Bank provider</option><option value="statement">Statement</option></Select>
+            <Select aria-label="Transaction verification" value={filters.verification ?? ''} onChange={(e)=>setF('verification',e.target.value)}><option value="">All verification states</option><option value="provider_reported">Bank reported</option><option value="statement_derived">Validated statement</option><option value="needs_review">Statement review required</option></Select>
           </div>
           {showFilters && (
             <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
@@ -168,6 +192,7 @@ export default function Transactions() {
         <Field label="Category" htmlFor="bulk-cat"><Select id="bulk-cat" value={catId} onChange={(e) => setCatId(e.target.value)}>
           <option value="">Uncategorised</option>{cats.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
       </Modal>
+      </section>
       <TxDetail id={detail} onClose={() => setDetail(null)} />
     </>
   );

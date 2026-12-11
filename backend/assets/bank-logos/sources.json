@@ -1,0 +1,86 @@
+{
+  "adcb": {
+    "source": "https://aep.ae/media/m20lbal1/adcb.png",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "e0374c0b717b516d6d276b17d86def5fcdf1254766ad132bb444e9fb3ad0e338",
+    "bytes": 4277
+  },
+  "adib": {
+    "source": "https://aep.ae/media/pw3nblky/adib-resized.png",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "9d70dfd4c49b4fc030924031671dc8739e786d2fea0ce12dd7ee69b94d92d6e5",
+    "bytes": 15243
+  },
+  "al-hilal": {
+    "source": "https://aep.ae/media/eobj5hif/al-hilal-bank.jpeg",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "c05d72be48f9064d9ed075d6bf78f6fed55d090573cd6bf7170956bf4e99fdd0",
+    "bytes": 29081
+  },
+  "bob": {
+    "source": "https://www.bankofbarodauae.ae/-/media/project/bob/countrywebsites/uae/logo/logo-ai-file08-05.svg",
+    "source_page": "https://www.bankofbarodauae.ae/",
+    "sha256": "f84b37f7e0848f2351eb70cd5234e32a0179cf0db9f38cb194a79793df2a5c29",
+    "bytes": 21723
+  },
+  "citibank": {
+    "source": "https://aep.ae/media/twvfw00b/citi.jpeg",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "8fba2fede9f8206f026329c5cef04a6151868bc164d8215e42661e104b5be10a",
+    "bytes": 37921
+  },
+  "cbd": {
+    "source": "https://aep.ae/media/xecpw4az/commercial-bank-of-dubai.jpeg",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "6eaa7311a7cd0393ccff8b5fac28f144dbadc28fb373eef482783c26c24b788d",
+    "bytes": 53676
+  },
+  "dib": {
+    "source": "https://aep.ae/media/o24iss43/dubai-logo_320x184.png",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "fca1719052df6bd01617d4f548bbc888ec9befaeb2c5d1ca930e0e3ea3c6e544",
+    "bytes": 17232
+  },
+  "emirates-islamic": {
+    "source": "https://aep.ae/media/qusdr2ub/emirates-islamic.jpeg",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "4a24339e445e1466284d2f68fb2e1021a51ab76e779799e2dd9e4029444f2cd5",
+    "bytes": 24827
+  },
+  "enbd": {
+    "source": "https://aep.ae/media/m15hg3u3/enbd.png",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "cadcc90ab5bb3edb70911cf7f8274bf252f3edbc21233df084b3763b9a2b0a4b",
+    "bytes": 6654
+  },
+  "hsbc": {
+    "source": "https://aep.ae/media/rtifd4xj/hsbc_320x184.png",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "93f6cdab80265e29f457c27143df24831aa6263a8f91ebb44a5e8f16d57edab5",
+    "bytes": 5660
+  },
+  "mashreq": {
+    "source": "https://aep.ae/media/flqnfguo/mashreq.png",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "c7ca32244c4c5ba1e721c5b60d477c86d24f477f79ecffee54576afde05f4f15",
+    "bytes": 5070
+  },
+  "rakbank": {
+    "source": "https://aep.ae/media/x4pjjsir/rakbank.jpeg",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "957a2557395bece7486bbe18139a87be4270bdcbc63028ac8975aece8e10c6ed",
+    "bytes": 21416
+  },
+  "standard-chartered": {
+    "source": "https://www.sc.com/en/uploads/sites/66/content/images/sc-lock-up-english-grey-rgb.png",
+    "source_page": "https://www.sc.com/en/media/",
+    "sha256": "6e391f8de225632a54073de5bfd1e07465802cc0b088f3c75527084199410ae7",
+    "bytes": 34695
+  },
+  "wio": {
+    "source": "https://aep.ae/media/kbfnyh05/wio.jpg",
+    "source_page": "https://aep.ae/en/services/aani/",
+    "sha256": "478911324d44b19fe36b2286d9e252d0546c255e294a4c25b98759d648904b22",
+    "bytes": 17093
+  }
+}

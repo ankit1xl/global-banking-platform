@@ -34,7 +34,7 @@ def test_each_run_emails_same_low_balance_but_callbacks_and_retries_do_not_dupli
             db.add(AutomationSettings(tenant_id=bank.tenant_id, paused=paused))
         else:
             settings.paused = paused
-        save_settings(db, bank, MonitoringSettings(email_enabled=True, advanced_alerts=advanced,
+        save_settings(db, bank, MonitoringSettings(email_enabled=True, repeat_notifications=True, advanced_alerts=advanced,
             recipients=['run-alert@example.com']), None)
         save_mail(db, bank, MailUpdate(host='smtp.example.com', sender='sender@example.com'), None)
         record_snapshot(db, account=bank, balance_type='available', amount=Decimal('80'), currency='INR',
@@ -66,7 +66,7 @@ def test_run_does_not_queue_warning_when_target_is_met(client, owner, amount):
     with session_scope() as db:
         bank = db.get(BankAccount, uuid.UUID(account['id']))
         bank.low_balance_threshold = Decimal('100')
-        save_settings(db, bank, MonitoringSettings(email_enabled=True, recipients=['run-alert@example.com']), None)
+        save_settings(db, bank, MonitoringSettings(email_enabled=True, repeat_notifications=True, recipients=['run-alert@example.com']), None)
         record_snapshot(db, account=bank, balance_type='available', amount=Decimal(amount), currency='INR',
                         as_of=datetime.now(UTC), source='provider')
         run, _ = queue.enqueue(db, tenant_id=bank.tenant_id, account_id=bank.id, job_type='open_bank_login')
@@ -84,7 +84,7 @@ def test_explicitly_reopening_a_waiting_run_gets_a_new_email_key(client, owner, 
             bank = db.get(BankAccount, uuid.UUID(account['id']))
             bank.browser_profile_key = 'hdfc_bank'
             bank.low_balance_threshold = Decimal('100')
-            save_settings(db, bank, MonitoringSettings(email_enabled=True, bank_login_method='qr',
+            save_settings(db, bank, MonitoringSettings(email_enabled=True, repeat_notifications=True, bank_login_method='qr',
                 advanced_alerts=True, recipients=['run-alert@example.com']), None)
             record_snapshot(db, account=bank, balance_type='available', amount=Decimal('80'), currency='INR',
                             as_of=datetime.now(UTC), source='provider')
@@ -125,8 +125,10 @@ def test_target_alone_enables_email_and_uses_organisation_sender_and_default_rec
         run.status = 'succeeded'
         warning = check_low_balance(db, bank, run_job_id=run.id)
         assert warning.payload['target_alert_required'] is True
-        # Even an old/stale disabled checkbox must not suppress this run's required warning.
-        save_settings(db, bank, MonitoringSettings(email_enabled=False), None)
+        # An account without saved preferences adopts the legacy target-recipient flow.
+        # Explicitly turning email off is covered separately and must now be honoured.
+        from app.services.monitoring import settings_for
+        assert settings_for(db, bank).email_enabled is True
     assert run_pending_once() == 1
     assert transport.send_message.call_args.kwargs['to_addrs'] == ['treasury@example.com']
 
@@ -134,7 +136,7 @@ def test_target_alone_enables_email_and_uses_organisation_sender_and_default_rec
 def test_saving_target_without_email_setup_uses_the_target_setter_email(client, owner):
     account = _hdfc_manual_account(client)
     response = client.put(f"/api/v1/accounts/{account['id']}/monitoring", json={
-        'low_balance_threshold': '100', 'email_enabled': False, 'recipients': []})
+        'low_balance_threshold': '100', 'email_enabled': True, 'use_default_recipient': True, 'recipients': [], 'repeat_notifications': True})
     assert response.status_code == 200, response.text
     assert response.json()['email_enabled'] is True
     assert response.json()['recipients'] == [client.get('/api/v1/auth/me').json()['user']['email']]
@@ -147,7 +149,7 @@ def test_required_target_mail_reports_missing_sender_as_a_failure_not_a_success(
     with session_scope() as db:
         bank = db.get(BankAccount, uuid.UUID(account['id']))
         bank.low_balance_threshold = Decimal('100')
-        save_settings(db, bank, MonitoringSettings(email_enabled=False, recipients=['run-alert@example.com']), None)
+        save_settings(db, bank, MonitoringSettings(email_enabled=True, repeat_notifications=True, recipients=['run-alert@example.com']), None)
         record_snapshot(db, account=bank, balance_type='available', amount=Decimal('80'), currency='INR',
                         as_of=datetime.now(UTC), source='provider')
         run, _ = queue.enqueue(db, tenant_id=bank.tenant_id, account_id=bank.id, job_type='open_bank_login')

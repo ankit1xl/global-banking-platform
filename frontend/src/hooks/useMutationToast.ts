@@ -31,6 +31,10 @@ export function errorText(e: unknown): string | null {
       return e.details.slice(0, 3).map((item) => {
         const d = item as { loc?: (string | number)[]; msg?: string; type?: string };
         const key = (d.loc ?? []).find((x) => typeof x === 'string' && x !== 'body' && x !== 'query') as string | undefined;
+        if (key === 'bic') return 'SWIFT / BIC should have 8 or 11 letters and numbers, for example HDFCINBB. You can also leave it empty.';
+        if (key === 'supported_currencies') return 'Use three-letter currency codes such as INR, AED or USD.';
+        if (key === 'website') return 'Enter the bank website, for example https://www.example-bank.com, or leave it empty.';
+        if (key === 'country_code') return 'Choose a country from the list.';
         if (key === 'account_ids') return 'Select at least one valid bank account.';
         if (key === 'start_date') return 'Choose a valid start date.';
         if (key === 'start_time' || key === 'daily_time') return 'Choose a valid run time.';

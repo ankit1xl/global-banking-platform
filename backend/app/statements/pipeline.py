@@ -82,6 +82,10 @@ def register_statement(db: Session, *, account: BankAccount, content: bytes, fil
 
 def process_statement(db: Session, statement_id: uuid.UUID, *, job_id: uuid.UUID | None = None,
                       password: str | None = None) -> StatementParsingJob:
+    from app.models import Organization
+    tenant_id = db.scalar(select(Statement.tenant_id).where(Statement.id == statement_id))
+    if tenant_id:
+        db.scalar(select(Organization.id).where(Organization.id == tenant_id).with_for_update(key_share=True))
     # serialise concurrent processing of the same statement
     db.execute(select(Statement.id).where(Statement.id == statement_id).with_for_update())
     st = db.get(Statement, statement_id)
@@ -129,12 +133,33 @@ def process_statement(db: Session, statement_id: uuid.UUID, *, job_id: uuid.UUID
                                          f"{account.currency}")
     currency_matches = not result.currency or result.currency == account.currency
     st.currency = result.currency or account.currency
+    from zoneinfo import ZoneInfo
+    local_today = datetime.now(ZoneInfo(account.timezone or "UTC")).date()
+    uncertain = (not currency_matches or result.arithmetic_valid is not True or result.confidence < Decimal("0.8")
+                 or any(r.booking_date > local_today for r in result.rows) or (result.period_end is not None and result.period_end > local_today)
+                 or result.running_balance_breaks > 0 or any(w.get("code") == "local_ocr" for w in result.warnings))
+    if uncertain and not account.is_demo:
+        from app.models import StatementAnalysis, User
+        from fastapi.encoders import jsonable_encoder
+        reviewer = st.uploaded_by or db.scalar(select(User.id).where(User.tenant_id == st.tenant_id, User.is_active.is_(True), User.deleted_at.is_(None)).limit(1))
+        if reviewer:
+            pending = db.scalar(select(StatementAnalysis).where(StatementAnalysis.statement_id == st.id, StatementAnalysis.status == "needs_review"))
+            if pending is None:
+                pending = StatementAnalysis(tenant_id=st.tenant_id, account_id=st.account_id, file_id=st.file_id, statement_id=st.id,
+                    status="needs_review", requested_by=reviewer, external_consent={"allowed": False})
+                db.add(pending)
+            pending.result = jsonable_encoder({"currency": result.currency, "opening_balance": str(result.opening_balance) if result.opening_balance is not None else None,
+                "closing_balance": str(result.closing_balance) if result.closing_balance is not None else None,
+                "period_start": result.period_start, "period_end": result.period_end, "confidence": "low", "ai_used": False,
+                "findings": ["Conventional extraction requires review. No candidate transactions or balances were committed."],
+                "rows": [{"booking_date": r.booking_date, "description": r.description, "reference": r.reference, "debit": str(r.debit), "credit": str(r.credit),
+                    "running_balance": str(r.running_balance) if r.running_balance is not None else None, "source_row": r.line_number, "raw": r.raw} for r in result.rows]})
 
     items = [IncomingTransaction(booking_date=r.booking_date, value_date=r.value_date, description=r.description,
                                  reference=r.reference, debit=r.debit, credit=r.credit,
                                  currency=result.currency or account.currency, running_balance=r.running_balance,
                                  line_number=r.line_number, raw=r.raw) for r in result.rows]
-    ing = ingest(db, account, items, source="demo" if account.is_demo and st.source == "demo" else "statement",
+    ing = ingest(db, account, [] if uncertain and not account.is_demo else items, source="demo" if account.is_demo and st.source == "demo" else "statement",
                  statement_id=st.id)
 
     # Statement balances (never relabelled as "current")
@@ -147,11 +172,11 @@ def process_statement(db: Session, statement_id: uuid.UUID, *, job_id: uuid.UUID
     st.parse_confidence = result.confidence
     st.warnings = result.warnings[:100]
 
-    if currency_matches and st.period_start and st.opening_balance is not None:
+    if currency_matches and not uncertain and st.period_start and st.opening_balance is not None:
         record_snapshot(db, account=account, balance_type="statement_opening", amount=st.opening_balance,
                         currency=st.currency, as_of=datetime.combine(st.period_start, time.min, UTC),
                         source="statement", source_ref=str(st.id), job_id=job_id)
-    if currency_matches and st.period_end and st.closing_balance is not None:
+    if currency_matches and not uncertain and st.period_end and st.closing_balance is not None:
         record_snapshot(db, account=account, balance_type="statement_closing", amount=st.closing_balance,
                         currency=st.currency, as_of=datetime.combine(st.period_end, time(23, 59, 59), UTC),
                         source="statement", source_ref=str(st.id), job_id=job_id)
@@ -171,7 +196,7 @@ def process_statement(db: Session, statement_id: uuid.UUID, *, job_id: uuid.UUID
 
     if not result.rows:
         st.processing_status = "needs_review"
-    elif not currency_matches or result.arithmetic_valid is False or result.confidence < Decimal("0.8"):
+    elif uncertain:
         st.processing_status = "needs_review"
     elif result.warnings:
         st.processing_status = "processed_with_warnings"

@@ -1,3 +1,5 @@
+import { FinancialWorkbench } from '@/features/analytics/FinancialWorkbench';
+import { Tabs } from '@/components/ui/layout';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -9,7 +11,7 @@ import { BalanceArea, Donut, FlowBars, HBars, RateLine } from '@/features/charts
 import { analyticsApi } from '@/services/api';
 import { money, dateTime } from '@/utils/format';
 
-export default function Analytics(){
+function ExchangeRateReporting(){
  const [includeDemo,setIncludeDemo]=useState(false);
  const [days,setDays]=useState(30);const [currency,setCurrency]=useState('');
  const selectedCurrency=currency||undefined;
@@ -60,4 +62,9 @@ export default function Analytics(){
   <Card className="mt-4"><CardHeader title="Monthly activity" subtitle="Recorded credits and debits over 12 months" />{monthly.data?.series.length&&!monthly.data.fx_missing?.length?<FlowBars data={monthly.data.series} currency={ccy!} xKey="month" inKey="credits" outKey="debits" height={280} />:<EmptyState title="No comparable monthly totals" />}</Card>
   <Card className="mt-4"><CardHeader title="Cash-book matching performance" subtitle="12 weeks. Statement-only checks are excluded from the match-rate denominator. Repeat runs remain separate history." />{perf.data?.series.length?<RateLine data={perf.data.series} height={240} />:<EmptyState title="No matching runs yet" />}</Card>
  </>;
+}
+
+export default function Analytics() {
+ const [tab, setTab] = useState('dashboard');
+ return <><PageHeader eyebrow="Insights" title="Financial analytics" subtitle="Understand actual activity across banks, accounts and currencies." /><Tabs value={tab} onChange={setTab} tabs={[{value:'dashboard',label:'Financial dashboard'},{value:'converted',label:'Exchange-rate reporting'}]} /><div className="mt-4">{tab === 'dashboard' ? <FinancialWorkbench mode="analytics" /> : <ExchangeRateReporting />}</div></>;
 }

@@ -69,6 +69,7 @@ export default function StatementDetail() {
   return (
     <>
       <Link to="/statements" className="inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-ink mb-3"><ArrowLeft className="h-4 w-4" />Statements</Link>
+      <div className="mb-3"><Link className="link text-sm" to="/transactions?tab=review">Open candidate extraction review queue</Link></div>
       <PageHeader title={<span className="flex flex-wrap items-center gap-2">{s.account_name}<DemoBadge show={s.is_demo} /><StatusBadge status={s.processing_status} /></span>}
         subtitle={`${s.institution ?? ''} · ${date(s.period_start)} – ${date(s.period_end)} · ${s.file?.original_filename ?? ''}`}
         actions={<>

@@ -47,7 +47,7 @@ describe('SMTP and named scheduling', () => {
       },
       '/scheduler/health': { status: 'healthy', last_tick_at: '2026-12-10T03:00:00Z' },
       '/schedule-options': { countries: [{ code: 'IN', name: 'India', timezones: ['Asia/Kolkata'] }] },
-      '/accounts': [{ id: 'a1', nickname: 'Treasury', account_number_masked: '••••1234' }],
+      '/accounts': [{ id: 'a1', nickname: 'Treasury', country_code: 'IN', currency: 'INR', institution: {id:'i1',name:'HDFC Bank'}, account_number_masked: '••••1234' }],
     });
     renderWithProviders(<NamedSchedules kind="automation" />);
     await userEvent.click(screen.getByRole('button', { name: 'Set automation time' }));

@@ -1,8 +1,10 @@
-import { Link } from 'react-router-dom';
+import { BankAccountsConnections } from '@/features/institutions/BankAccountsConnections';
+import { ApiError, request } from '@/services/http';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ExternalLink, Globe2, Landmark, Plus, Search } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { Badge, Button, Card, CardHeader, DemoBadge, Field, Input, Select, StatusBadge } from '@/components/ui/primitives';
+import { Landmark, Plus, Search } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Badge, Button, Card, CardHeader, DemoBadge, Field, Input, Select, StatusBadge, Textarea } from '@/components/ui/primitives';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { Modal } from '@/components/ui/Modal';
 import { Notice, PageHeader, Tabs } from '@/components/ui/layout';
@@ -13,89 +15,114 @@ import { institutionsApi } from '@/services/api';
 import { useAuth } from '@/stores/auth';
 import type { Institution, Provider } from '@/types/api';
 
-function AddInstitution({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [f, setF] = useState({ name: '', country_code: 'GB', bic: '' });
-  const countries = useQuery({ queryKey: ['countries'], queryFn: institutionsApi.countries, enabled: open });
-  const add = useAction(() => institutionsApi.create({ name: f.name, country_code: f.country_code, bic: f.bic.trim().toUpperCase() || undefined }),
-    { success: 'Institution added', invalidate: [['institutions']], onSuccess: onClose });
-  const submit = (e: FormEvent) => { e.preventDefault(); add.mutate(undefined); };
-  return (
-    <Modal open={open} onClose={onClose} title="Add institution (statement upload)"
-      description="Any bank worldwide can be added. Data arrives through official statement exports you upload."
-      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="add-inst" loading={add.isPending}
-        disabled={f.name.trim().length < 2}>Add institution</Button></>}>
-      <form id="add-inst" onSubmit={submit} className="space-y-4">
-        {add.error && <Notice tone="danger">{errorText(add.error)}</Notice>}
-        <Field label="Bank name" htmlFor="i-name" required><Input id="i-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <div className="grid grid-cols-1 xs:grid-cols-2 gap-4">
-          <Field label="Country" htmlFor="i-cc"><Select id="i-cc" value={f.country_code} onChange={(e) => setF({ ...f, country_code: e.target.value })}>
-            {countries.data?.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Select></Field>
-          <Field label="BIC / SWIFT" htmlFor="i-bic" hint="Optional"><Input id="i-bic" value={f.bic} maxLength={11}
-            onChange={(e) => setF({ ...f, bic: e.target.value.toUpperCase() })} /></Field>
-        </div>
-      </form>
-    </Modal>
-  );
+function AddInstitution({ open, onClose, onAdded, initialCountry }: { open: boolean; onClose: () => void; onAdded: (country:string)=>void; initialCountry:string }) {
+  const [f,setF]=useState({name:'',country_code:initialCountry || 'AE',bic:'',currencies:'',website:'',notes:''});
+  const [errors,setErrors]=useState<Record<string,string>>({});
+  const [logo,setLogo]=useState<File|null>(null);
+  const [savedBank,setSavedBank]=useState<string|null>(null);
+  const countries=useQuery({queryKey:['countries'],queryFn:institutionsApi.countries,enabled:open});
+  const add=useAction(async()=>{
+    let id=savedBank;
+    if(!id){
+      const bank=await institutionsApi.create({name:f.name.trim(),country_code:f.country_code,bic:f.bic.replace(/\s/g,'').toUpperCase() || undefined,supported_currencies:f.currencies.split(/[,;\s]+/).filter(Boolean).map(v=>v.toUpperCase()),website:f.website.trim() || undefined,notes:f.notes.trim() || undefined});
+      id=bank.id;setSavedBank(id);
+    }
+    if(logo){const form=new FormData();form.append('file',logo);await request(`/institutions/${id}/logo`,{method:'PUT',form});}
+  },{success:'Bank details saved. You can now add accounts under this bank.',invalidate:[['institutions']],onSuccess:()=>{onAdded(f.country_code);onClose();}});
+  const reset=add.reset;
+  useEffect(()=>{if(open){setF({name:'',country_code:initialCountry || 'AE',bic:'',currencies:'',website:'',notes:''});setErrors({});setLogo(null);setSavedBank(null);reset();}},[open,initialCountry,reset]);
+  const locked=add.isPending || !!savedBank;
+  const submit=(e:FormEvent)=>{
+    e.preventDefault();const next:Record<string,string>={};
+    if(f.name.trim().length<2)next.name='Enter the full bank name, for example HDFC Bank.';
+    if(!f.country_code)next.country_code='Choose the country where this bank account is held.';
+    const bic=f.bic.replace(/\s/g,'').toUpperCase();
+    if(bic && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic))next.bic='Use 8 or 11 letters and numbers, for example HDFCINBB. Leave this empty if you do not know it.';
+    if(f.currencies.split(/[,;\s]+/).filter(Boolean).some(v=>!/^[A-Z]{3}$/i.test(v)))next.currencies='Use three-letter codes separated by commas, for example INR, AED, USD.';
+    if(f.website.trim()){try{const url=new URL(f.website.includes('://')?f.website.trim():`https://${f.website.trim()}`);if(url.protocol!=='https:' || !url.hostname.includes('.') || url.username || url.password)throw new Error();}catch{next.website='Enter a website such as https://www.example-bank.com, or leave it empty.';}}
+    if(logo && (logo.type!=='image/png' || logo.size>1024*1024))next.logo='Choose a PNG logo smaller than 1 MB.';
+    setErrors(next);if(Object.keys(next).length){document.getElementById(`i-${Object.keys(next)[0]}`)?.focus();return;}add.mutate(undefined);
+  };
+  const fieldError=(key:string)=>errors[key] || (add.error instanceof ApiError && Array.isArray(add.error.details) && add.error.details.some(d=>((d as {loc?:unknown[]}).loc ?? []).includes(key)) ? errorText(add.error) ?? undefined : undefined);
+  return <Modal open={open} onClose={onClose} size="lg" title="Add a bank" description="Only the bank name and country are required. Add the other details if you know them. You can add savings/current accounts after saving the bank." footer={<><Button variant="outline" onClick={onClose} disabled={add.isPending}>Cancel</Button>{savedBank && <Button variant="outline" onClick={()=>{onAdded(f.country_code);onClose();}}>Finish without logo</Button>}<Button type="submit" form="add-inst" loading={add.isPending} disabled={countries.isLoading || countries.isError}>{savedBank?'Retry logo upload':'Save bank'}</Button></>}>
+    <form id="add-inst" onSubmit={submit} noValidate className="space-y-4">
+      {add.error && <Notice tone="danger">{savedBank?'Bank details are saved. The logo could not be uploaded; retry or finish without it.':errorText(add.error)}</Notice>}
+      <div className="grid sm:grid-cols-2 gap-4">
+        <Field label="Bank name" htmlFor="i-name" required error={fieldError('name')} hint="For example HDFC Bank or Emirates NBD"><Input id="i-name" required maxLength={200} disabled={locked} value={f.name} aria-invalid={!!fieldError('name')} onChange={e=>{setF({...f,name:e.target.value});setErrors({...errors,name:''});}}/></Field>
+        <Field label="Country" htmlFor="i-country_code" required error={fieldError('country_code')} hint="Country where you hold the account"><Select id="i-country_code" disabled={locked || countries.isLoading} value={f.country_code} onChange={e=>setF({...f,country_code:e.target.value})}>{countries.isLoading && <option>Loading countries...</option>}{countries.data?.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</Select></Field>
+        <Field label="SWIFT / BIC (optional)" htmlFor="i-bic" error={fieldError('bic')} hint="8 or 11 letters/numbers, e.g. HDFCINBB. If unsure, leave empty."><Input id="i-bic" maxLength={20} disabled={locked} autoComplete="off" placeholder="e.g. HDFCINBB" value={f.bic} aria-invalid={!!fieldError('bic')} onChange={e=>{setF({...f,bic:e.target.value.toUpperCase()});setErrors({...errors,bic:''});}}/></Field>
+        <Field label="Account currencies (optional)" htmlFor="i-currencies" error={fieldError('supported_currencies') || errors.currencies} hint="Separate currencies with commas, e.g. INR, AED, USD"><Input id="i-currencies" maxLength={100} disabled={locked} value={f.currencies} placeholder="e.g. INR, AED" onChange={e=>{setF({...f,currencies:e.target.value.toUpperCase()});setErrors({...errors,currencies:''});}}/></Field>
+      </div>
+      <Field label="Bank website (optional)" htmlFor="i-website" error={fieldError('website')} hint="Official public website. Saving it does not enable bank automation."><Input id="i-website" disabled={locked} maxLength={500} value={f.website} placeholder="https://www.example-bank.com" onChange={e=>{setF({...f,website:e.target.value});setErrors({...errors,website:''});}}/></Field>
+      <Field label="Notes (optional)" htmlFor="i-notes" hint="For example branch/city or a description for your team"><Textarea id="i-notes" maxLength={1000} disabled={locked} value={f.notes} onChange={e=>setF({...f,notes:e.target.value})}/></Field>
+      <Field label="Bank logo (optional)" htmlFor="i-logo" error={errors.logo} hint="PNG, up to 1 MB. The 14 listed UAE banks already have built-in logos."><Input id="i-logo" type="file" accept="image/png" disabled={add.isPending} onChange={e=>{setLogo(e.target.files?.[0] ?? null);setErrors({...errors,logo:''});}}/></Field>
+      {countries.isError && <Notice tone="danger">Countries could not load. <Button type="button" variant="outline" onClick={()=>void countries.refetch()}>Try again</Button></Notice>}
+      <p className="text-xs text-muted">Account numbers, account balances and bank login settings are added separately under Add bank account.</p>
+    </form>
+  </Modal>;
 }
 
+function BankLogoUpload({id}:{id:string}) {
+  const upload=useAction((file:File)=>{const form=new FormData();form.append('file',file);return request(`/institutions/${id}/logo`,{method:'PUT',form});},{success:'Bank logo saved for your organisation alert emails'});
+  return <label className="block text-xs text-muted mt-2">{upload.isPending?'Saving logo...':'Email logo (PNG)'}<input aria-label="Upload bank email logo" disabled={upload.isPending} className="block max-w-[180px] text-xs mt-1" type="file" accept="image/png" onChange={e=>{const file=e.target.files?.[0];if(file)upload.mutate(file);}}/>{upload.error && <span className="block text-red-600">{errorText(upload.error)}</span>}</label>;
+}
+
+const providerGuide:Record<string,{title:string;description:string;next:string}>={
+  manual_upload:{title:'Upload a bank statement',description:'Download a PDF, CSV or Excel statement from your bank and upload it here. Works without a live bank connection.',next:'Add an account, then upload its statement.'},
+  browser_automation:{title:'Use your bank website',description:'A saved bank profile opens the official login page. Complete QR, OTP or password approval there.',next:'Choose your bank to check whether a saved login and statement workflow is available.'},
+  india_account_aggregator:{title:'Connect an Indian bank',description:'An approved banking partner shares account data after you give consent. This is an optional alternative to statement upload.',next:'Your platform administrator must enable the banking partner first. Then approve the connection with your bank.'},
+  gocardless_bad:{title:'Connect through a banking partner',description:'Choose a supported bank and approve secure access on the official bank screen.',next:'Your platform administrator enables this service. Bank coverage depends on the selected country.'},
+  plaid:{title:'Connect through Plaid',description:'An optional banking partner lets you choose your bank and approve account access.',next:'Your platform administrator must configure this service before accounts can connect.'},
+};
 function ProviderCard({ p }: { p: Provider }) {
-  return (
-    <Card className="flex flex-col">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0"><h3 className="font-semibold text-ink">{p.name}</h3>
-          <p className="text-[12px] text-muted capitalize">{p.provider_type.replace('_', ' ')} · {p.auth_method.replace(/_/g, ' ')}</p></div>
-        <StatusBadge status={p.integration_status} />
-      </div>
-      <p className="mt-3 text-[13px] text-muted leading-relaxed flex-1">{p.notes}</p>
-      <div className="mt-4 space-y-2 text-[12.5px]">
-        <div className="flex flex-wrap gap-1.5">{p.capabilities.map((c) => <Badge key={c}>{c}</Badge>)}</div>
-        <p className="text-muted"><Globe2 className="inline h-3.5 w-3.5 mr-1" />{p.countries[0] === '*' ? 'All countries' : p.countries.join(', ') || 'Per bank'}</p>
-        <p className="text-muted">Refresh: {p.refresh_frequency} · Consent: {p.consent_required ? 'required' : 'not required'}</p>
-        <div className="flex items-center justify-between pt-2">
-          <Badge tone={p.configured ? 'success' : 'neutral'} dot>{p.configured ? 'Configured' : 'Not configured'}</Badge>
-          {p.documentation_url && <a href={p.documentation_url} target="_blank" rel="noreferrer noopener" className="link inline-flex items-center gap-1">
-            Documentation<ExternalLink className="h-3 w-3" /></a>}
-        </div>
-      </div>
-    </Card>
-  );
+  const can=useAuth(s=>s.can);
+  const [country,setCountry]=useState(p.countries.find(c=>c!=='*') ?? 'GB');
+  const sync=useAction(()=>institutionsApi.sync(p.code,country),{success:r=>`${r.fetched} banks returned; ${r.created} added`,invalidate:[['institutions']]});
+  const guide=providerGuide[p.code] ?? {title:p.name,description:'An optional service for connecting supported bank accounts.',next:'Choose a bank to see its available connection methods.'};
+  return <Card className="flex flex-col gap-4"><div><h3 className="text-lg font-semibold">{guide.title}</h3><Badge tone={p.configured?'success':'neutral'}>{p.code==='manual_upload'?'Ready to use':p.configured?'Service configured':'Administrator setup needed'}</Badge></div><p className="text-sm text-muted">{guide.description}</p><div className="rounded-xl border border-line bg-surface-2 p-3 text-sm"><strong>What to do</strong><p className="mt-1">{guide.next}</p></div><Link className="link text-sm" to={`/accounts?add=1${country?`&country=${country}`:''}`}>Choose bank & add account</Link><details className="text-xs text-muted"><summary className="cursor-pointer">Technical details for administrators</summary><div className="mt-3 space-y-2"><p>{p.name} | {p.integration_status.replaceAll('_',' ')}</p><p>Countries: {p.countries[0]==='*'?'Worldwide statement upload':p.countries.join(', ')}</p><p>{p.notes}</p>{can('connections:manage') && p.capabilities.includes('institutions') && <div className="space-y-2"><Field label="Provider directory country code"><Input value={country} maxLength={2} onChange={e=>setCountry(e.target.value.toUpperCase())}/></Field><Button variant="outline" disabled={!p.configured || country.length!==2} loading={sync.isPending} onClick={()=>sync.mutate(undefined)}>Refresh provider bank directory</Button>{sync.error && <p>{errorText(sync.error)}</p>}</div>}{p.documentation_url && <a className="link" href={p.documentation_url} target="_blank" rel="noopener noreferrer">Provider setup documentation</a>}</div></details></Card>;
 }
 
 export default function Institutions() {
-  const [tab, setTab] = useState<'institutions' | 'providers'>('institutions');
-  const [country, setCountry] = useState('');
+  const [params,setParams]=useSearchParams();
+  const requestedTab=params.get('tab');
+  const tab:'institutions'|'providers'|'accounts'=requestedTab==='providers' || requestedTab==='accounts'?requestedTab:'institutions';
+  const setTab=(value:typeof tab)=>{const next=new URLSearchParams(params);next.set('tab',value);setParams(next);};
+  const [country, setCountry] = useState('AE');
+  const [availability,setAvailability]=useState('');
+  const [method,setMethod]=useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [add, setAdd] = useState(false);
   const can = useAuth((s) => s.can);
   const dq = useDebounce(q);
   const countries = useQuery({ queryKey: ['countries'], queryFn: institutionsApi.countries });
-  const list = useQuery({ queryKey: ['institutions', country, dq, page], queryFn: () => institutionsApi.list({ country, q: dq, page, page_size: 25 }) });
+  const list = useQuery({ queryKey: ['institutions', country, dq, page, availability, method], queryFn: () => institutionsApi.list({ country, q: dq, page, page_size: 25, availability, method }) });
   const providers = useQuery({ queryKey: ['providers'], queryFn: institutionsApi.providers, enabled: tab === 'providers' });
 
   const cols: Column<Institution>[] = [
-    { key: 'name', header: 'Institution', mobile: 'title', cell: (i) => <div className="flex items-center gap-3 min-w-0">
+    { key: 'name', header: 'Bank', mobile: 'title', cell: (i) => <div className="flex items-center gap-3 min-w-0">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-200 text-[12px] font-semibold">
-        {i.name.slice(0, 2).toUpperCase()}</span>
+        {i.logo_url ? <img src={i.logo_url} alt={`${i.name} logo`} className="h-8 w-12 object-contain bg-white rounded"/> : i.name.slice(0, 2).toUpperCase()}</span>
       <div className="min-w-0"><div className="flex items-center gap-2"><span className="font-medium text-ink truncate">{i.name}</span><DemoBadge show={i.is_demo} /></div>
-        <div className="text-[12px] text-muted">{i.bic ?? '—'}{i.is_custom ? ' · custom' : ''}</div></div></div> },
+        <div className="text-[12px] text-muted">{i.bic ?? '—'}{i.is_custom ? ' · custom' : ''}</div>{(i.website || i.notes) && <details className="mt-2 text-xs"><summary className="cursor-pointer text-muted">Bank details</summary>{i.website && <a className="link block mt-1" href={i.website} target="_blank" rel="noopener noreferrer">{i.website}</a>}{i.notes && <p className="mt-1 text-muted whitespace-pre-wrap">{i.notes}</p>}</details>}</div></div> },
     { key: 'country', header: 'Country', mobile: 'meta', cell: (i) => <Badge>{i.country_code}</Badge> },
-    { key: 'provider', header: 'Data channel', cell: (i) => <div><div className="text-[13px] text-ink">{i.provider.name}</div>
+    { key: 'provider', header: 'Connection method', cell: (i) => <div><div className="text-[13px] text-ink">{i.provider.name}</div>{i.provider.code === 'manual_upload' && <p className="text-xs text-muted">Manual Statements ? upload an export to import data</p>}
       <StatusBadge status={i.provider.integration_status} /></div> },
+    { key: 'actual', header: 'Connection availability', cell: (i) => <div><Badge>{i.connection_status ?? 'Not verified'}</Badge><p className="text-xs text-muted mt-1">{i.connection_methods?.filter((m)=>m.available).map((m)=>m.label).join(' ? ')}</p></div> },
     { key: 'caps', header: 'Data available', cell: (i) => <div className="flex flex-wrap gap-1">
       {i.supports_balances && <Badge>Balances</Badge>}{i.supports_transactions && <Badge>Transactions</Badge>}{i.supports_statements && <Badge>Statements</Badge>}</div> },
     { key: 'ccy', header: 'Currencies', cell: (i) => <span className="text-[13px]">{i.supported_currencies.join(', ') || '—'}</span> },
-    { key: 'add', header: 'Add account', cell: (i) => can('accounts:write') && <Link className="link" to={`/accounts?add=1&country=${i.country_code}&institution_id=${i.id}`}>Add bank account</Link> },
+    { key: 'add', header: 'Add account', cell: (i) => can('accounts:write') && <div><Link className="link" to={`/accounts?add=1&country=${i.country_code}&institution_id=${i.id}`}>Add bank account</Link>{i.external_id?.startsWith('directory:AE:') ? <p className="text-xs text-muted mt-2">Built-in bank logo</p> : <BankLogoUpload id={i.id}/>}</div> },
     { key: 'accounts', header: 'Your accounts', align: 'right', cell: (i) => <span className="num">{i.account_count ?? 0}</span> },
   ];
 
   return (
     <>
-      <PageHeader eyebrow="Banking" title="Institutions & integrations"
-        subtitle="Banks you can monitor and the channel through which their data is accessed. Real connectivity is only claimed once verified per provider."
-        actions={can('accounts:write') && <><Link className="link" to="/accounts?add=1">Add bank account</Link><Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add institution</Button></>} />
-      <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={[{ value: 'institutions', label: 'Institutions', count: list.data?.total },
-        { value: 'providers', label: 'Integration providers' }]} /></div>
+      <PageHeader eyebrow="Banking" title="Banks & Connections"
+        subtitle="Choose your bank and understand how your financial data can be accessed."
+        actions={can('accounts:write') && <><Link className="link" to="/accounts?add=1">Add bank account</Link><Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add bank</Button></>} />
+      <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={[{ value: 'institutions', label: 'Banks Directory', count: list.data?.total },
+        { value: 'accounts', label: 'Bank accounts & connection status' }, { value: 'providers', label: 'Connection Providers' }]} /></div>
       {tab === 'institutions' ? (
         <Card padded={false}>
           <div className="flex flex-col sm:flex-row gap-3 p-4 border-b border-line">
@@ -104,23 +131,24 @@ export default function Institutions() {
             <Select aria-label="Country" className="sm:w-56" value={country} onChange={(e) => { setCountry(e.target.value); setPage(1); }}>
               <option value="">All countries</option>{countries.data?.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
             </Select>
+            <Select aria-label="Connection availability" value={availability} onChange={(e)=>{setAvailability(e.target.value);setPage(1);}}><option value="">All availability</option>{['Available','Configured','Pending Verification','Manual Statements','Planned','Unavailable'].map((s)=><option key={s}>{s}</option>)}</Select>
+            <Select aria-label="Connection method filter" value={method} onChange={(e)=>{setMethod(e.target.value);setPage(1);}}><option value="">All methods</option><option value="manual_statement_import">Statement upload</option><option value="permitted_browser_automation">Bank portal automation</option><option value="authorised_data_provider">Authorised data provider</option><option value="official_bank_api">Official bank API</option></Select>
           </div>
           <DataTable columns={cols} rows={list.data?.items} rowKey={(i) => i.id} loading={list.isLoading} error={list.error}
             empty={<EmptyState icon={<Landmark className="h-6 w-6" />} title="No institutions found" body="Add any bank as a statement-upload institution." />} />
           {list.data && <Pagination page={page} pages={list.data.pages} total={list.data.total} pageSize={25} onPage={setPage} />}
         </Card>
-      ) : (
+      ) : tab === 'accounts' ? <BankAccountsConnections/> : (
         <>
-          <div className="mb-4"><Notice tone="info" title="Global coverage, honestly labelled">
-            Statement upload works with any bank. Aggregator clients (Plaid, GoCardless) are implemented against their public APIs but marked unverified until tested with your credentials.
-            India Account Aggregator and per-bank portal automation are planned and require an authorised participant or explicit bank permission.
+          <div className="mb-4"><Notice tone="info" title="How bank connections work">
+            First choose your country and bank. The app shows the methods that bank can use: statement upload, a saved bank login page, or an optional banking partner. Technical partner setup is handled once by your administrator. You approve your own bank login.
           </Notice></div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {providers.data?.map((p) => <ProviderCard key={p.id} p={p} />)}
           </div>
         </>
       )}
-      <AddInstitution open={add} onClose={() => setAdd(false)} />
+      <AddInstitution initialCountry={country} open={add} onClose={() => setAdd(false)} onAdded={country=>{setCountry(country);setQ('');setPage(1);}} />
       {tab === 'providers' && !providers.data && <Card className="mt-4"><CardHeader title="Loading providers…" /></Card>}
     </>
   );

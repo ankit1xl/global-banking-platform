@@ -172,7 +172,7 @@ def get_monitoring(account_id: uuid.UUID, db: DB, p: Principal = require("accoun
     from app.services.account_mail import ready
     account = banking.get_account(db, p.tenant_id, account_id)
     latest_mail = db.scalar(select(AutomationJob).where(AutomationJob.tenant_id == p.tenant_id,
-        AutomationJob.account_id == account.id, AutomationJob.job_type.in_(("balance_email", "low_balance_email")))
+        AutomationJob.account_id == account.id, AutomationJob.job_type.in_(("balance_email", "low_balance_email", "threshold_email")))
         .order_by(AutomationJob.created_at.desc()).limit(1))
     delivery = None if latest_mail is None else {
         "status": latest_mail.status, "sent": bool((latest_mail.result or {}).get("email_sent")),
@@ -191,12 +191,24 @@ def update_monitoring(account_id: uuid.UUID, body: MonitoringUpdate, db: DB,
     account = banking.get_account(db, p.tenant_id, account_id)
     settings = MonitoringSettings.model_validate(body.model_dump(exclude={"low_balance_threshold"}))
     save_settings(db, account, settings, p.user_id)
+    if not settings.email_enabled:
+        from sqlalchemy import update
+        db.execute(update(AutomationJob).where(AutomationJob.tenant_id == p.tenant_id, AutomationJob.account_id == account.id,
+            AutomationJob.job_type.in_(("balance_email", "low_balance_email", "threshold_email")),
+            AutomationJob.status.in_(("queued", "retry_scheduled", "awaiting_user"))).values(status="cancelled", cancel_requested=True, finished_at=datetime.now(UTC)))
     if "low_balance_threshold" in body.model_fields_set:
         account.low_balance_threshold = body.low_balance_threshold
     if account.low_balance_threshold is not None and not account.is_demo:
         from app.services.monitoring import ensure_target_emails
         settings = ensure_target_emails(db, account, p.user_id)
-    if settings.email_enabled and account.low_balance_threshold is None and not settings.advanced_alerts:
+    if settings.email_enabled and not settings.recipients and settings.use_default_recipient:
+        from app.services.monitoring import target_recipients
+        recipients = target_recipients(db, account, p.user_id)
+        if not recipients:
+            raise ValidationFailed("Add an alert email recipient or configure an organisation default")
+        settings = settings.model_copy(update={"recipients": recipients})
+        save_settings(db, account, settings, p.user_id)
+    if settings.email_enabled and account.low_balance_threshold is None and not settings.advanced_alerts and not settings.custom_rules:
         raise ValidationFailed("Set this account's minimum balance target before enabling balance emails")
     db.flush()
     from app.balances.service import check_low_balance

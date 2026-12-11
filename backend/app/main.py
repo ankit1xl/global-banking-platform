@@ -113,6 +113,12 @@ def create_app(*, with_lifespan: bool = True) -> FastAPI:
 
     api.include_router(platform.router)
     api.include_router(platform.subscription_router)
+    from app.api.routes import notification_actions
+    api.include_router(notification_actions.router)
+    from app.api.routes import intelligence
+    api.include_router(intelligence.router)
+    from app.api.routes import financial_workbench
+    api.include_router(financial_workbench.router)
 
     @api.get("/health", tags=["system"])
     def health() -> dict:

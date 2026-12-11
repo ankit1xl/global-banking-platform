@@ -2,6 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Hidden wizard steps and tab panels must stay hidden even when they use grid/flex. */
+[hidden] { display: none !important; }
+
 @layer base {
   :root {
     --canvas: 246 247 251;

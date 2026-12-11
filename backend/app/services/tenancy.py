@@ -57,7 +57,8 @@ def usage(db, tenant_id):
 
 def capacity(db, tenant_id, kind, addition=1):
     # Serialise capacity writers for the same workspace, including simultaneous invitations.
-    db.scalar(select(Organization.id).where(Organization.id == tenant_id).with_for_update())
+    db.scalar(select(Organization).where(Organization.id == tenant_id).with_for_update(key_share=True)
+              .execution_options(populate_existing=True))
     ensure_access(db, tenant_id)
     sub = subscription(db, tenant_id)
     plan = db.get(SaasPlan, sub.plan_id) if sub else None

@@ -244,6 +244,10 @@ def confirm_extraction(statement_id: uuid.UUID, db: DB, p: Principal = require("
     db.execute(select(Statement.id).where(Statement.id == statement_id,
         Statement.tenant_id == p.tenant_id).with_for_update())
     st = _get(db, p.tenant_id, statement_id)
+    from app.models import StatementAnalysis
+    if db.scalar(select(StatementAnalysis.id).where(StatementAnalysis.tenant_id == p.tenant_id, StatementAnalysis.statement_id == st.id,
+        StatementAnalysis.status == "needs_review").limit(1)):
+        raise ValidationFailed("Review and approve the candidate rows in Transactions → Review Required before importing them")
     if st.processing_status != "needs_review" or not st.arithmetic_valid or not st.transaction_count:
         raise ValidationFailed("Only an extracted statement with balanced arithmetic can be confirmed")
     if st.currency != get_account(db, p.tenant_id, st.account_id).currency:
