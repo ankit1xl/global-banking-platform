@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, TenantUser
 from app.audit.service import record as audit
 from app.core.errors import Forbidden, NotFound, ValidationFailed
 from app.models.automation import AutomationJob
@@ -46,6 +46,8 @@ class Filters(BaseModel):
     search: str | None=Field(None,max_length=200)
     bank_id: uuid.UUID | None=None
     verification: str | None=Field(None,max_length=40)
+    country: str | None=Field(None,pattern="^[A-Z]{2}$")
+    file_format: str | None=Field(None,max_length=10)
 
 class ExportRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -78,7 +80,7 @@ def selection_query(resource,model,p,f,ids=None):
     elif resource=='transactions':
         from app.api.routes.transactions import _filtered
         query=_filtered(p,f.account_id,f.date_from,f.date_to,f.q,f.direction,f.status,f.category_id,
-            f.min_amount,f.max_amount,f.currency,f.duplicate_suspect,f.statement_id,archived=f.archived,source=f.source,bank_id=f.bank_id,verification=f.verification)
+            f.min_amount,f.max_amount,f.currency,f.duplicate_suspect,f.statement_id,archived=f.archived,source=f.source,bank_id=f.bank_id,verification=f.verification,country=f.country)
     else:
         if f.account_id and resource!='audit':
             query=query.where((BankAccount.id if resource=='balances' else model.account_id)==f.account_id)
@@ -108,11 +110,14 @@ def selection_query(resource,model,p,f,ids=None):
             query=query.where(Statement.period_end>=f.date_from) if resource=='statements' else query.where(timestamp>=datetime.combine(f.date_from,datetime.min.time(),UTC))
         if f.date_to:
             query=query.where(Statement.period_start<=f.date_to) if resource=='statements' else query.where(timestamp<datetime.combine(f.date_to+timedelta(days=1),datetime.min.time(),UTC))
+    if resource=='statements':
+        from app.api.routes.statements import filter_statement_details
+        query=filter_statement_details(query,p.tenant_id,bank_id=f.bank_id,country=f.country,currency=f.currency,file_format=f.file_format,q=f.q)
     return query
 
 
 @router.post('/{resource}')
-def table_export(resource: Literal['jobs','statements','transactions','audit','balances'],body: ExportRequest,db: DB,p: CurrentUser):
+def table_export(resource: Literal['jobs','statements','transactions','audit','balances'],body: ExportRequest,db: DB,p: TenantUser):
     model,permission={'jobs':(AutomationJob,'automation:read'),'statements':(Statement,'statements:read'),
         'transactions':(Transaction,'transactions:read'),'audit':(AuditLog,'audit:read'),'balances':(BankAccount,'accounts:read')}[resource]
     if not p.has(permission):

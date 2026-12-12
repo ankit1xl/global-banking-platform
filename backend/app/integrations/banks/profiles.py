@@ -40,6 +40,7 @@ class BrowserProfile(BaseModel):
     review_required: bool = False
     login_fields_reviewed: bool = False
     customer_id_selector: str | None = None
+    login_extra_selectors: dict[Literal["subscriber_id", "corporate_id", "group_id"], str] = Field(default_factory=dict, max_length=3)
     password_selector: str | None = None
     submit_selector: str | None = None
     continue_selector: str | None = None
@@ -59,6 +60,8 @@ class BrowserProfile(BaseModel):
 
     @model_validator(mode="after")
     def validate_profile(self):
+        if any(not selector or len(selector)>500 for selector in self.login_extra_selectors.values()):
+            raise ValueError("Extra login selectors must contain 1 to 500 characters")
         for domain in [*self.domains, *self.resource_domains]:
             if domain != domain.lower() or "/" in domain or ":" in domain or "*" in domain:
                 raise ValueError("Use exact lowercase domain names without ports or wildcards")
@@ -96,6 +99,7 @@ class BrowserProfile(BaseModel):
                 ("supported" if self.reviewed and self.permission == "permitted" else self.permission),
             "official_login": True, "automatic_statement_retrieval": self.retrieval_supported,
             "customer_id_autofill": self.login_fields_reviewed and not self.review_required and bool(self.customer_id_selector),
+            "password_storage": self.login_fields_reviewed and bool(self.customer_id_selector and self.password_selector and self.submit_selector),
             "saved_login": self.login_fields_reviewed and not self.review_required and bool(self.customer_id_selector and self.password_selector
                                                                and self.submit_selector),
             "scheduled_automation": "user_action_required" if self.retrieval_supported else "unsupported",
@@ -107,6 +111,8 @@ class BrowserProfile(BaseModel):
         # A saved secret must never follow a different bank/profile/domain selected later.
         identity = [self.key, self.country, self.login_url, sorted(self.domains), self.customer_id_selector,
                     self.password_selector, self.submit_selector]
+        if self.login_extra_selectors:
+            identity.append(self.login_extra_selectors)
         return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
@@ -141,7 +147,8 @@ HDFC = BrowserProfile(
 
 
 def profiles_for(db, tenant_id) -> list[BrowserProfile]:
-    profiles = {HDFC.key: HDFC}
+    from app.integrations.banks.login_catalog import browser_profiles
+    profiles = {p.key:p for p in [HDFC,*browser_profiles()]}
     for row in db.scalars(select(SystemSetting).where(SystemSetting.tenant_id == tenant_id,
                                                       SystemSetting.key.like("browser_profile:%"))):
         p = BrowserProfile.model_validate(row.value)

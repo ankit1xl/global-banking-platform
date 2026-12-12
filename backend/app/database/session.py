@@ -61,8 +61,12 @@ def restrict_account_access(state):
         if hasattr(cls, "account_id"):
             statement = statement.options(with_loader_criteria(cls, cls.account_id.in_(allowed), include_aliases=True))
     statement = statement.options(with_loader_criteria(BankAccount, BankAccount.id.in_(allowed), include_aliases=True))
+    from app.models.expenses import ExpenseBudget
+    expense_budgets = select(ExpenseBudget.id).where(ExpenseBudget.created_by == state.session.info["access_user_id"],
+        ExpenseBudget.account_ids.contained_by(sorted(str(a) for a in allowed)))
     statement = statement.options(with_loader_criteria(Notification,
-        (Notification.entity_type == "bank_account") & Notification.entity_id.in_(allowed), include_aliases=True))
+        ((Notification.entity_type == "bank_account") & Notification.entity_id.in_(allowed)) |
+        ((Notification.entity_type == "expense_budget") & Notification.entity_id.in_(expense_budgets)), include_aliases=True))
     connections = select(BankAccount.connection_id).where(BankAccount.id.in_(allowed))
     statement = statement.options(with_loader_criteria(BankConnection, BankConnection.id.in_(connections), include_aliases=True))
     statement = statement.options(with_loader_criteria(Report,

@@ -31,7 +31,7 @@ SORTS = {"date": Transaction.booking_date, "amount": Transaction.amount, "descri
 
 
 def _filtered(p: Principal, account_id, date_from, date_to, q, direction, status, category_id, min_amount,
-              max_amount, currency, duplicate_suspect, statement_id, archived=False, source=None, bank_id=None, verification=None) -> Select:
+              max_amount, currency, duplicate_suspect, statement_id, archived=False, source=None, bank_id=None, verification=None, country=None) -> Select:
     s = select(Transaction).where(Transaction.tenant_id == p.tenant_id)
     from app.services.list_archive import scope
     s=scope(s,Transaction,"transactions",p.tenant_id,archived)
@@ -41,6 +41,8 @@ def _filtered(p: Principal, account_id, date_from, date_to, q, direction, status
         s = s.where(Transaction.statement_id == statement_id)
     if source:
         s = s.where(Transaction.source == source)
+    if country:
+        s = s.where(Transaction.account_id.in_(select(BankAccount.id).where(BankAccount.tenant_id == p.tenant_id, BankAccount.country_code == country.upper())))
     if bank_id:
         s = s.where(Transaction.account_id.in_(select(BankAccount.id).where(BankAccount.tenant_id == p.tenant_id, BankAccount.institution_id == bank_id)))
     if verification:
@@ -93,11 +95,11 @@ def list_transactions(db: DB, p: Principal = require("transactions:read"), accou
                       category_id: uuid.UUID | None = None, min_amount: Decimal | None = None,
                       max_amount: Decimal | None = None, currency: str | None = None,
                       duplicate_suspect: bool | None = None, archived: bool = False, sort: str = "date", source: str | None = None,
-                      bank_id: uuid.UUID | None = None, verification: str | None = None,
+                      bank_id: uuid.UUID | None = None, verification: str | None = None, country: str | None = None,
                       order: str = Query("desc", pattern="^(asc|desc)$"), page: int = Query(1, ge=1),
                       page_size: int = Query(50, ge=1, le=500)) -> dict:
     base = _filtered(p, account_id, date_from, date_to, q, direction, status, category_id, min_amount, max_amount,
-                     currency, duplicate_suspect, statement_id, archived=archived, source=source, bank_id=bank_id, verification=verification)
+                     currency, duplicate_suspect, statement_id, archived=archived, source=source, bank_id=bank_id, verification=verification, country=country)
     sub = base.subquery()
     totals = db.execute(select(func.count(), func.coalesce(func.sum(sub.c.credit), 0),
                                func.coalesce(func.sum(sub.c.debit), 0), func.count(func.distinct(sub.c.currency)))
@@ -149,8 +151,14 @@ def export_transactions(db: DB, p: Principal = require("transactions:read"),
                         fmt: str = Query("csv", pattern="^(csv|xlsx)$"), account_id: uuid.UUID | None = None,
                         date_from: date | None = None, date_to: date | None = None, q: str | None = None,
                         direction: str | None = None, status: str | None = None,
+                        category_id: uuid.UUID | None = None, min_amount: Decimal | None = None,
+                        max_amount: Decimal | None = None, currency: str | None = None,
+                        duplicate_suspect: bool | None = None, statement_id: uuid.UUID | None = None,
+                        archived: bool = False, source: str | None = None, bank_id: uuid.UUID | None = None,
+                        verification: str | None = None, country: str | None = None,
                         ids: str | None = Query(None, description="comma separated ids (bulk selection)")) -> Response:
-    base = _filtered(p, account_id, date_from, date_to, q, direction, status, None, None, None, None, None, None)
+    base = _filtered(p, account_id, date_from, date_to, q, direction, status, category_id, min_amount, max_amount,
+        currency, duplicate_suspect, statement_id, archived=archived, source=source, bank_id=bank_id, verification=verification, country=country)
     if ids:
         try:
             base = base.where(Transaction.id.in_([uuid.UUID(x) for x in ids.split(",") if x]))

@@ -75,6 +75,15 @@ def saved_login_profile(db, account):
         if profile.country == account.country_code and (not profile.currencies or account.currency in profile.currencies):
             return profile
         return None
+    from app.models.system import SystemSetting
+    config=db.scalar(select(SystemSetting).where(SystemSetting.tenant_id==account.tenant_id,SystemSetting.key==f"bank_login_config:{account.id}"))
+    if config and account.browser_profile_key:
+        try:
+            profile=find_profile(db,account.tenant_id,account.browser_profile_key)
+        except StopIteration:
+            return None
+        if config.value.get("profile_scope")==profile.credential_scope and profile.public()["capabilities"]["saved_login"]:
+            return profile
     if not account.browser_identifier_encrypted:
         return None
     credentials = decrypt_json(account.browser_identifier_encrypted, str(account.tenant_id))
@@ -155,6 +164,22 @@ def browser_collect(ctx, *, login_only=False):
         if account.browser_identifier_encrypted and not qr_login else {}
     if creds.get("scope") != profile.credential_scope:
         creds = {"customer_id": creds.get("customer_id", "")} if "scope" not in creds else {}
+    extra_credentials = {}
+    if not qr_login and profile.public()["capabilities"]["saved_login"]:
+        from app.models.system import SystemSetting
+        from app.integrations.banks.login_catalog import match_bank, find_portal
+        config = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id==account.tenant_id,
+            SystemSetting.key==f"bank_login_config:{account.id}"))
+        catalog_bank = match_bank(account.country_code,account.institution.name,account.institution.external_id)
+        portal = find_portal(catalog_bank,config.value.get("portal_id")) if config and catalog_bank else None
+        if portal and portal["browser_profile_key"]==profile.key and config.value.get("login_url")==profile.login_url and config.value.get("method")=="password" and config.value.get("profile_scope")==profile.credential_scope:
+            values = decrypt_json(config.value["encrypted"],f"{account.tenant_id}:{account.id}:bank-login")
+            # Never submit a corporate identity unless all documented extra fields have reviewed selectors.
+            identity_keys={f["key"] for f in portal["fields"] if f["kind"] not in ("password","bank_only")}-{"user_id","email"}
+            if not identity_keys.issubset(profile.login_extra_selectors):
+                raise ConfigurationMissing("This bank's additional login identity fields require selector review")
+            creds={"customer_id":values.get("user_id") or values.get("email", ""),"password":values.get("password", "")}
+            extra_credentials={key:values[key] for key in profile.login_extra_selectors if key in values}
     monitoring = monitoring_for(db, account)
     screenshot = []
     today = datetime.now(UTC).date()
@@ -162,7 +187,7 @@ def browser_collect(ctx, *, login_only=False):
     end = date.fromisoformat(job.payload["date_to"]) if job.payload.get("date_to") else today
     completed = [False, None]
     def finalize(files):
-        if login_only and job.result.get("observation_captured"):
+        if login_only and job.result.get("observation_captured") and not files:
             now = datetime.now(UTC)
             account.last_sync_at = account.last_successful_sync_at = now
             account.last_sync_error = None
@@ -309,7 +334,8 @@ def browser_collect(ctx, *, login_only=False):
                 account.last_attempted_sync_at = datetime.now(UTC)
                 db.commit()
             files = retrieve(profile, customer_id=creds.get("customer_id", ""),
-                             password="",
+                             password=creds.get("password", "") if profile.public()["capabilities"]["saved_login"] else "",
+                             extra_credentials=extra_credentials,
                              on_review=review if login_only else None,
                              masked_number=account.account_number_masked, date_from=start, date_to=end,
                              progress=progress, login_only=login_only, qr_login=qr_login,

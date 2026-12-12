@@ -81,6 +81,7 @@ def providers(db: DB, p: Principal = require("accounts:read")) -> list[dict]:
 def list_institutions(db: DB, p: Principal = require("accounts:read"), country: str | None = None,
                       provider: str | None = None, q: str | None = Query(default=None, max_length=100),
                       method: str | None = None, availability: str | None = None,
+                      currency: str | None = None, has_accounts: bool | None = None,
                       include_demo: bool = True, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200)
                       ) -> dict:
     base = (select(Institution).join(BankProvider, BankProvider.id == Institution.provider_id)
@@ -105,6 +106,10 @@ def list_institutions(db: DB, p: Principal = require("accounts:read"), country: 
         SystemSetting.key.in_([f"bank_details:{bank.id}" for bank in rows])))}
     items = []
     for institution in rows:
+        if currency and currency.upper() not in (institution.supported_currencies or []):
+            continue
+        if has_accounts is not None and bool(counts.get(institution.id, 0)) != has_accounts:
+            continue
         options = methods_for(db, country_code=institution.country_code, institution=institution)
         ready = [option for option in options if option["available"]]
         status = ("Available" if any(o.get("automatic") and o.get("integration_status") == "production_verified" for o in ready)
@@ -168,14 +173,15 @@ def sync_institutions(db: DB, provider: str, country: str, p: Principal = requir
         raise ValidationFailed(str(exc), code=exc.code) from exc
     created = 0
     for it in items:
+        # Rows already in the shared catalogue or already imported by this organisation are kept as they are.
         exists = db.scalar(select(Institution.id).where(Institution.provider_id == prov.id,
                                                         Institution.external_id == it.external_id,
-                                                        Institution.tenant_id.is_(None)))
+                                                        or_(Institution.tenant_id.is_(None), Institution.tenant_id == p.tenant_id)))
         if exists:
             continue
         if db.get(Country, it.country_code) is None:
             continue
-        db.add(Institution(tenant_id=None, provider_id=prov.id, country_code=it.country_code, name=it.name,
+        db.add(Institution(tenant_id=p.tenant_id, provider_id=prov.id, country_code=it.country_code, name=it.name,
                            external_id=it.external_id, bic=it.bic, logo_url=it.logo_url,
                            supported_currencies=it.currencies, supports_balances=it.supports_balances,
                            supports_transactions=it.supports_transactions, supports_statements=it.supports_statements,

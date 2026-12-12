@@ -1,12 +1,13 @@
+/* featureos:table-standard-format1@1.8.2 */
 import { EvidenceImage } from '@/features/statements/EvidenceImage';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Download, Eye, GitCompareArrows, RefreshCcw } from 'lucide-react';
+import { Download, Eye, GitCompareArrows, RefreshCcw, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Badge, Button, Card, CardHeader, DemoBadge, Input, StatusBadge } from '@/components/ui/primitives';
 import { DataTable } from '@/components/ui/DataTable';
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
-import { KeyValue, Notice, PageHeader } from '@/components/ui/layout';
+import { KeyValue, MetricCard, Notice, PageHeader } from '@/components/ui/layout';
 import { ErrorState, TableSkeleton } from '@/components/ui/States';
 import { DebitCredit, Money } from '@/components/Money';
 import { useAction } from '@/hooks/useMutationToast';
@@ -65,31 +66,43 @@ export default function StatementDetail() {
   const s = q.data;
   const job = s.parsing_jobs?.[0];
   const diag = (job?.diagnostics ?? {}) as Record<string, unknown>;
+  const balanceTone = s.arithmetic_valid === null ? 'slate' : s.arithmetic_valid ? 'olive' : 'amber';
 
   return (
     <>
-      <Link to="/statements" className="inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-ink mb-3"><ArrowLeft className="h-4 w-4" />Statements</Link>
-      <div className="mb-3"><Link className="link text-sm" to="/transactions?tab=review">Open candidate extraction review queue</Link></div>
-      <PageHeader title={<span className="flex flex-wrap items-center gap-2">{s.account_name}<DemoBadge show={s.is_demo} /><StatusBadge status={s.processing_status} /></span>}
+      <PageHeader title={s.account_name} badge={<span className="flex flex-wrap items-center gap-2"><DemoBadge show={s.is_demo} /><StatusBadge status={s.processing_status} /></span>}
         subtitle={`${s.institution ?? ''} · ${date(s.period_start)} – ${date(s.period_end)} · ${s.file?.original_filename ?? ''}`}
         actions={<>
           <Button variant="outline" icon={<Eye className="h-4 w-4" />} disabled={s.document_access?.password_required} onClick={() => setPreview(true)}>Preview</Button>
           <Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={() => download(`/statements/${id}/file`, undefined, s.file?.original_filename)}>Download original</Button>
           {can('statements:write') && s.processing_status === 'needs_review' && s.arithmetic_valid && !!s.transaction_count &&
-            <Button variant="outline" onClick={() => setConfirmFigures(true)}>Confirm reviewed figures</Button>}
+            <Button variant="secondary" icon={<ShieldCheck className="h-4 w-4" />} onClick={() => setConfirmFigures(true)}>Confirm reviewed figures</Button>}
           {can('reconciliation:read') && s.latest_reconciliation && <Button icon={<GitCompareArrows className="h-4 w-4" />} onClick={() => navigate(`/reconciliation/${s.latest_reconciliation!.id}`)}>View result</Button>}
         </>} />
+      <div className="mb-4 -mt-2 text-[13px]"><Link className="link" to="/transactions?tab=review">Open candidate extraction review queue</Link></div>
+      {s.is_demo && <div className="mb-4"><Notice tone="demo">Synthetic demo statement produced by the Demo Bank Simulator — not a real bank document.</Notice></div>}
+      {s.processing_status === 'needs_ocr' && <div className="mb-4"><Notice tone="warning" title="Scanned document">
+        This PDF contains no extractable text. OCR with manual verification is required — figures are never guessed.</Notice></div>}
+      {s.duplicate_of_id && <div className="mb-4"><Notice tone="warning">Another statement covers the same period. <Link className="link" to={`/statements/${s.duplicate_of_id}`}>Open it</Link></Notice></div>}
+
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <MetricCard label="Opening balance" tone="slate" value={<Money value={s.opening_balance} currency={s.currency} />} />
+        <MetricCard label="Credits" tone="olive" value={<Money value={s.total_credits} currency={s.currency} />} />
+        <MetricCard label="Debits" tone="red" value={<Money value={s.total_debits} currency={s.currency} />} />
+        <MetricCard label="Closing balance" tone={balanceTone} value={<Money value={s.closing_balance} currency={s.currency} />}
+          sub={s.arithmetic_valid === null ? 'Arithmetic check not possible' : s.arithmetic_valid ? 'Statement balances' : <>Difference <Money value={s.arithmetic_difference} currency={s.currency} /></>} />
+      </div>
+
       <StatementPipeline statement={s} />
       <StatementAccess key={s.id} statement={s} editable={can('statements:write')} />
-      {(can('statements:write') || can('reconciliation:write')) && <details className="mb-4">
-        <summary className="cursor-pointer text-sm text-muted">Advanced processing actions</summary>
+      {(can('statements:write') || can('reconciliation:write')) && <details className="mb-4 rounded-xl border border-line bg-surface px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium text-ink">Advanced processing actions</summary>
         <p className="my-3 text-xs text-muted">Validated extraction continues to reconciliation automatically when enabled. Use these controls only to repeat a step.</p>
         <div className="flex flex-wrap gap-2">
           {can('statements:write') && <Button variant="outline" icon={<RefreshCcw className="h-4 w-4" />} loading={reprocess.isPending} onClick={() => reprocess.mutate(undefined)}>Reprocess</Button>}
           {can('reconciliation:write') && <Button variant="outline" loading={recon.isPending} onClick={() => recon.mutate(undefined)} disabled={!s.period_start || !s.transaction_count || s.document_access?.password_required}>Run reconciliation again</Button>}
         </div>
       </details>}
-      {s.is_demo && <div className="mb-4"><Notice tone="demo">Synthetic demo statement produced by the Demo Bank Simulator — not a real bank document.</Notice></div>}
       {(s.file?.format === 'pdf' || s.bank_screenshot_available) && <Card className="mb-4">
         <CardHeader title="Statement images" subtitle="Download an image of any PDF page or the bank statement screen captured during collection." />
         {s.bank_screenshot_available && <div className="mb-4"><EvidenceImage path={`/statements/${id}/screenshot?source=bank`} title="Bank statement screen captured during download" /></div>}
@@ -103,30 +116,21 @@ export default function StatementDetail() {
           {s.bank_screenshot_available && <Button variant="outline" loading={bankImageDownload.isPending} onClick={() => bankImageDownload.mutate(undefined)}>Download bank screen</Button>}
         </div>
       </Card>}
-      {s.processing_status === 'needs_ocr' && <div className="mb-4"><Notice tone="warning" title="Scanned document">
-        This PDF contains no extractable text. OCR with manual verification is required — figures are never guessed.</Notice></div>}
-      {s.duplicate_of_id && <div className="mb-4"><Notice tone="warning">Another statement covers the same period. <Link className="link" to={`/statements/${s.duplicate_of_id}`}>Open it</Link></Notice></div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <Card className="xl:col-span-2">
           <CardHeader title="Balance verification" subtitle="Opening + credits − debits must equal the closing balance" />
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[['Opening', s.opening_balance], ['Credits', s.total_credits], ['Debits', s.total_debits], ['Closing', s.closing_balance]].map(([l, v]) => (
-              <div key={l as string} className="rounded-xl bg-surface-2 p-3.5"><p className="text-[12px] text-muted">{l}</p>
-                <Money value={v as string} currency={s.currency} className="block mt-1 text-[17px] font-semibold text-ink" /></div>
-            ))}
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {s.arithmetic_valid === null ? <Badge>Arithmetic check not possible</Badge>
               : s.arithmetic_valid ? <Badge tone="success" dot>Statement balances</Badge>
               : <Badge tone="warning" dot>Difference <Money value={s.arithmetic_difference} currency={s.currency} /></Badge>}
             <span className="text-[13px] text-muted">Extraction confidence {pct(s.parse_confidence, 0)}</span>
           </div>
-          {s.warnings.length > 0 && (
-            <ul className="mt-4 space-y-1.5 text-[13px]">
-              {s.warnings.slice(0, 12).map((w, i) => <li key={i} className="flex gap-2"><Badge tone="warning">{w.code.replace(/_/g, ' ')}</Badge><span className="text-muted">{w.message}</span></li>)}
+          {s.warnings.length > 0 ? (
+            <ul className="mt-4 space-y-2 text-[13px]">
+              {s.warnings.slice(0, 12).map((w, i) => <li key={i} className="flex items-start gap-2"><Badge tone="warning" className="shrink-0">{w.code.replace(/_/g, ' ')}</Badge><span className="text-muted leading-snug">{w.message}</span></li>)}
             </ul>
-          )}
+          ) : <p className="mt-4 text-[13px] text-muted">No extraction warnings were raised for this statement.</p>}
         </Card>
         <Card>
           <CardHeader title="File & extraction" />
@@ -141,15 +145,16 @@ export default function StatementDetail() {
       </div>
 
       <Card className="mt-4" padded={false}>
-        <div className="p-5 pb-2"><CardHeader title="Extracted transactions" subtitle={`${tx.data?.length ?? 0} rows · original values preserved`} /></div>
-        <DataTable rows={tx.data} rowKey={(t) => t.id} loading={tx.isLoading} error={tx.error} columns={[
-          { key: 'd', header: 'Date', cell: (t) => <span className="text-[13px] whitespace-nowrap">{date(t.booking_date)}</span> },
-          { key: 'desc', header: 'Description', mobile: 'title', cell: (t) => <span className="text-ink">{t.description}</span> },
-          { key: 'ref', header: 'Reference', cell: (t) => <span className="font-mono text-[12px] text-muted">{t.reference ?? '—'}</span> },
-          { key: 'amt', header: 'Amount', align: 'right', mobile: 'meta', cell: (t) => <DebitCredit debit={t.debit} credit={t.credit} currency={t.currency} /> },
-          { key: 'bal', header: 'Balance', align: 'right', cell: (t) => <Money value={t.running_balance} currency={t.currency} /> },
-          { key: 'rec', header: 'Reconciliation', cell: (t) => <StatusBadge status={t.reconciliation_status} /> },
-        ]} />
+        <div className="p-5 pb-2"><CardHeader title="Extracted transactions" subtitle={`${tx.data?.length ?? 0} rows · original values preserved`} className="mb-0" /></div>
+        <DataTable rows={tx.data} rowKey={(t) => t.id} loading={tx.isLoading} error={tx.error} maxHeight="60vh" ariaLabel="Extracted transactions"
+          toolbar={{ search: { placeholder: 'Search extracted transactions' }, exportName: 'statement-transactions' }} pageSize={20} columns={[
+          { key: 'd', header: 'Date', type: 'date', sortable: true, filterable: true, value: (t) => t.booking_date, cell: (t) => <span className="text-[13px] whitespace-nowrap">{date(t.booking_date)}</span> },
+          { key: 'desc', header: 'Description', type: 'text', mobile: 'title', hideable: false, fill: true, sortable: true, value: (t) => t.description, cell: (t) => <span className="text-ink">{t.description}</span> },
+          { key: 'ref', header: 'Reference', type: 'text', value: (t) => t.reference ?? '', cell: (t) => <span className="font-mono text-[12px] text-muted">{t.reference ?? '—'}</span> },
+          { key: 'amt', header: 'Amount', type: 'money', align: 'right', mobile: 'meta', sortable: true, value: (t) => t.credit && Number(t.credit) ? Number(t.credit) : -Number(t.debit ?? 0), cell: (t) => <DebitCredit debit={t.debit} credit={t.credit} currency={t.currency} /> },
+          { key: 'bal', header: 'Balance', type: 'money', align: 'right', value: (t) => t.running_balance ?? '', cell: (t) => <Money value={t.running_balance} currency={t.currency} className="text-muted" /> },
+          { key: 'rec', header: 'Reconciliation', type: 'status', filterable: true, value: (t) => t.reconciliation_status, cell: (t) => <StatusBadge status={t.reconciliation_status} /> },
+        ]} empty={<div className="px-6 py-10 text-center text-sm text-muted">No transactions have been extracted from this statement yet.</div>} />
       </Card>
       <Preview id={id} open={preview} onClose={() => setPreview(false)} format={s.file?.format ?? ''} />
       <ConfirmDialog open={confirmFigures} onClose={() => setConfirmFigures(false)} title="Confirm extracted figures?"

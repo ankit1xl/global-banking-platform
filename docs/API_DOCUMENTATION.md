@@ -22,8 +22,10 @@ Interactive OpenAPI docs: **http://127.0.0.1:8000/api/docs** (ReDoc at `/api/red
 | auth | `GET /auth/setup-status`, `POST /auth/setup`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password` |
 | users | `GET/POST /users`, `PATCH /users/{id}`, `GET /users/roles` |
 | banks/institutions | `GET /countries`, `GET /banks/providers`, `GET/POST /institutions`, `DELETE /institutions/{id}`, `POST /institutions/sync?provider=&country=` |
-| accounts | `GET/POST /accounts`, `GET/PATCH/DELETE /accounts/{id}`, `POST /accounts/{id}/automation` |
+| accounts | `GET/POST /accounts`, `GET/PATCH/DELETE /accounts/{id}`, `POST /accounts/{id}/automation`, `POST /accounts/{id}/automation/action`, `POST /accounts/{id}/sync`, `GET /accounts/{id}/sync-history`, `GET /accounts/{id}/connection-methods`, `POST /accounts/{id}/connection-method`, `POST /accounts/{id}/authorize`, `POST /accounts/{id}/authorize/verify` |
+| banks | `GET /banks/connection-methods` |
 | connections | `GET /connections`, `POST /connections/{id}/check|disconnect|reconnect|demo-scenario`, `POST /connections/{id}/plaid/link-token|plaid/exchange`, `POST /connections/{id}/gocardless/requisition` |
+| webhooks | `POST /webhooks/aa/setu` (disabled unless `SETU_AA_WEBHOOK_TOKEN` is set) |
 | balances | `GET /balances`, `GET /balances/{account}/history`, `GET/POST /balances/exchange-rates` |
 | statements | `GET /statements`, `POST /statements/upload` (multipart), `GET /statements/{id}`, `GET /statements/{id}/transactions`, `GET /statements/{id}/file`, `POST /statements/{id}/reprocess`, `DELETE /statements/{id}` |
 | transactions | `GET /transactions`, `GET /transactions/export?fmt=csv|xlsx`, `GET /transactions/{id}`, `POST /transactions/categorise`, `GET/POST /transactions/categories`, `GET/POST /book-entries`, `POST /book-entries/import` |

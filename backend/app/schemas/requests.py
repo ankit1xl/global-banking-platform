@@ -231,7 +231,7 @@ class ReconcileRequest(StrictModel):
     statement_id: uuid.UUID | None = None
     period_start: date | None = None
     period_end: date | None = None
-    rules: dict | None = None
+    rules: 'ReconRulesOverride | None' = None
 
 
 class MatchDecision(StrictModel):
@@ -257,6 +257,16 @@ class ReconRules(StrictModel):
     auto_confirm_threshold: Decimal = Field(default=Decimal("0.90"), ge=Decimal("0.5"), le=1)
     balance_tolerance: Decimal = Field(default=Decimal("0.01"), ge=0)
     match_references: bool = True
+
+
+class ReconRulesOverride(StrictModel):
+    """Per-run override: every field optional, same bounds as the organisation rules."""
+    date_tolerance_days: int | None = Field(default=None, ge=0, le=31)
+    amount_tolerance_abs: Decimal | None = Field(default=None, ge=0)
+    amount_tolerance_pct: Decimal | None = Field(default=None, ge=0, le=10)
+    auto_confirm_threshold: Decimal | None = Field(default=None, ge=Decimal("0.5"), le=1)
+    balance_tolerance: Decimal | None = Field(default=None, ge=0)
+    match_references: bool | None = None
 
 
 class BookEntryCreate(StrictModel):
@@ -329,3 +339,6 @@ class AuthTokenRequest(StrictModel):
 
 class ResetPasswordRequest(AuthTokenRequest):
     password: str = Field(min_length=12, max_length=128)
+
+
+ReconcileRequest.model_rebuild()

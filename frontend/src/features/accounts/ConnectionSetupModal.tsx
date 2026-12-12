@@ -32,13 +32,13 @@ export function MethodCard({ m, selected, current, onSelect, simple = false }: {
   const selectable = !!onSelect && (m.available || m.status === 'provider_setup_required') && !!m.provider_code;
   if (simple) {
     const names:Record<string,string>={manual_statement_import:'Upload bank statements',permitted_browser_automation:'Use the saved bank login page',authorised_data_provider:'Connect through a banking partner',official_bank_api:'Direct bank connection'};
-    return <div role={selectable?'radio':undefined} aria-checked={selectable?selected:undefined} tabIndex={selectable?0:undefined} onClick={selectable?onSelect:undefined} onKeyDown={e=>{if(selectable && (e.key==='Enter'||e.key===' ')){e.preventDefault();onSelect?.();}}} className={clsx('rounded-xl border p-4 space-y-3',selected?'border-brand-500 bg-brand-50/40 ring-1 ring-brand-500':'border-line',selectable&&'cursor-pointer')}><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">{names[m.method] ?? m.label}</h4><Badge tone={m.available?'success':'neutral'}>{m.available?'Available':m.status==='provider_setup_required'?'Administrator setup needed':'Not ready for this bank'}</Badge></div><p className="text-sm text-muted">{m.method==='manual_statement_import'?'You download a statement from your bank and upload it here. No bank login opens automatically.':m.method==='permitted_browser_automation'?'The saved profile opens the official bank page when you run a check. You complete QR, password or OTP approval there.':m.automatic?'After partner setup and your approval, this method can collect bank data.':'Choose an available method to continue.'}</p><details onClick={e=>e.stopPropagation()} className="text-xs text-muted"><summary className="cursor-pointer">Connection details</summary><p className="mt-2">{m.label} | {m.provider_name}</p><p className="mt-2">{m.reason}</p>{m.setup_steps.map(step=><p key={step} className="mt-1">{step}</p>)}</details></div>;
+    return <div role={selectable?'radio':undefined} aria-checked={selectable?selected:undefined} tabIndex={selectable?0:undefined} onClick={selectable?onSelect:undefined} onKeyDown={e=>{if(selectable && (e.key==='Enter'||e.key===' ')){e.preventDefault();onSelect?.();}}} className={clsx('rounded-lg border p-4 space-y-3 transition-colors',selected?'border-brand-500 bg-brand-50/40 ring-1 ring-brand-500 dark:bg-brand-900/10':'border-line',selectable?'cursor-pointer hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-brand-500':'opacity-80')}><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-[14px] font-semibold text-ink">{names[m.method] ?? m.label}</h4><Badge tone={m.available?'success':'neutral'} dot>{m.available?'Available':m.status==='provider_setup_required'?'Administrator setup needed':'Not ready for this bank'}</Badge></div><p className="text-[13px] text-muted leading-relaxed">{m.method==='manual_statement_import'?'You download a statement from your bank and upload it here. No bank login opens automatically.':m.method==='permitted_browser_automation'?'The saved profile opens the official bank page when you run a check. You complete QR, password or OTP approval there.':m.automatic?'After partner setup and your approval, this method can collect bank data.':'Choose an available method to continue.'}</p><details onClick={e=>e.stopPropagation()} className="text-xs text-muted"><summary className="cursor-pointer hover:text-ink">Connection details</summary><p className="mt-2">{m.label} | {m.provider_name}</p><p className="mt-2">{m.reason}</p>{m.setup_steps.map(step=><p key={step} className="mt-1">{step}</p>)}</details></div>;
   }
   return (
     <div role={selectable ? 'radio' : undefined} aria-checked={selectable ? selected : undefined} tabIndex={selectable ? 0 : undefined}
       onClick={selectable ? onSelect : undefined}
       onKeyDown={(e) => { if (selectable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect?.(); } }}
-      className={clsx('rounded-xl border p-3.5 text-[13px] space-y-2 transition-colors',
+      className={clsx('rounded-lg border p-3.5 text-[13px] space-y-2 transition-colors focus-visible:ring-2 focus-visible:ring-brand-500',
         selected ? 'border-brand-500 ring-1 ring-brand-500 bg-brand-50/40 dark:bg-brand-900/10' : 'border-line',
         selectable ? 'cursor-pointer hover:bg-surface-2' : 'opacity-90')}>
       <div className="flex flex-wrap items-center gap-2">
@@ -111,7 +111,7 @@ export function ConnectionSetupModal({ account, open, onClose }: { account: Acco
           </section>
 
           {selected && !isCurrent && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-2 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface-2/60 p-3.5">
               <p className="text-[13px] text-muted">Switch this account to <b className="text-ink">{selected.label}</b>. The account, its history
                 and statement uploads are kept.</p>
               <Button loading={setMethod.isPending} onClick={() => selected.provider_code && setMethod.mutate(selected.provider_code)}>
@@ -127,7 +127,7 @@ export function ConnectionSetupModal({ account, open, onClose }: { account: Acco
           )}
 
           {isCurrent && isAA && selected?.available && !active && (
-            <section className="rounded-xl border border-line p-4 space-y-4" aria-label="Account Aggregator authorisation">
+            <section className="rounded-lg border border-line p-4 space-y-4" aria-label="Account Aggregator authorisation">
               <div className="flex items-start gap-3">
                 <ShieldCheck className="h-5 w-5 text-brand-600 shrink-0 mt-0.5" />
                 <div className="text-[13px] text-muted space-y-1">
@@ -155,7 +155,7 @@ export function ConnectionSetupModal({ account, open, onClose }: { account: Acco
                     <li>Come back and click “I have approved”.</li>
                   </ol>
                   <div className="flex flex-wrap gap-2">
-                    <a className="inline-flex h-10 items-center gap-2 rounded-lg border border-line px-4 text-sm font-medium text-ink hover:bg-surface-2"
+                    <a className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-ink hover:bg-surface-2 hover:border-line-strong"
                       href={authUrl} target="_blank" rel="noreferrer noopener"><ExternalLink className="h-4 w-4" />Open consent page</a>
                     <Button loading={verify.isPending} onClick={() => verify.mutate(undefined)} icon={<CheckCircle2 className="h-4 w-4" />}>I have approved</Button>
                   </div>

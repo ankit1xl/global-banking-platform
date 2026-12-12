@@ -19,11 +19,13 @@ from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.ratelimit import limiter
 from app.database.session import get_engine, session_scope
-from app.api.routes import browser_banking, finzola
+from app.api.routes import browser_banking, finzola, bank_login_catalog, expenses
 
 log = get_logger("app")
 AUTH_PATHS = ("/auth/login", "/auth/setup", "/auth/refresh", "/auth/register", "/auth/forgot-password",
-              "/auth/reset-password", "/auth/verify-email", "/auth/resend-verification", "/auth/change-password")
+              "/auth/reset-password", "/auth/verify-email", "/auth/resend-verification", "/auth/change-password",
+              # Public shared-report endpoints take an unguessable token; keep the stricter per-IP limit on them anyway.
+              "/expenses/shared/preview", "/expenses/shared/open")
 
 
 @asynccontextmanager
@@ -75,7 +77,7 @@ def create_app(*, with_lifespan: bool = True) -> FastAPI:
         ip = request.client.host if request.client else "unknown"
         path = request.url.path
         if path.startswith(s.api_prefix):
-            if any(path.endswith(p) for p in AUTH_PATHS) and request.method == "POST":
+            if (any(path.endswith(p) for p in AUTH_PATHS) and request.method == "POST") or path.startswith(s.api_prefix + "/expenses/shared/"):
                 if not limiter.allow(f"auth:{ip}", s.auth_rate_limit_per_minute):
                     return JSONResponse(status_code=429, content={"error": {
                         "code": "rate_limited", "message": "Too many attempts. Please wait a minute.",
@@ -108,7 +110,7 @@ def create_app(*, with_lifespan: bool = True) -> FastAPI:
     api = APIRouter(prefix=s.api_prefix)
     for r in (auth.router, users.router, institutions.router, accounts.router, statements.router,
               transactions.router, reconciliation.router, automation.router, misc.router, webhooks.router,
-              browser_banking.router, finzola.router, exports.router, mail_activity.router, bulk_archive.router, schedules.router):
+              browser_banking.router, bank_login_catalog.router, expenses.router, finzola.router, exports.router, mail_activity.router, bulk_archive.router, schedules.router):
         api.include_router(r)
 
     api.include_router(platform.router)

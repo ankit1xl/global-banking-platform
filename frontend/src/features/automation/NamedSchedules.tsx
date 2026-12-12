@@ -1,9 +1,12 @@
+/* featureos:table-standard-format1@1.8.2 */
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Button, Card, CardHeader, Field, Input, Select, Toggle } from '@/components/ui/primitives';
+import { CalendarClock, History, Pencil, Play, PlayCircle, Plus, Square, Trash2, FileSearch } from 'lucide-react';
+import { Badge, Button, Card, CardHeader, Field, Input, Select, StatusBadge, Toggle } from '@/components/ui/primitives';
 import { Modal, ConfirmDialog } from '@/components/ui/Modal';
 import { Notice } from '@/components/ui/layout';
 import { DataTable } from '@/components/ui/DataTable';
+import { EmptyState } from '@/components/ui/States';
 import { useAction, errorText } from '@/hooks/useMutationToast';
 import { accountsApi, automationApi, reportsApi } from '@/services/api';
 import { request, download } from '@/services/http';
@@ -73,10 +76,11 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
   const preview = useAction((id: string) => request<{ id: string }>(`${base}/${id}/preview`, { method: 'POST' }), { success: 'Preview generated', onSuccess: (r) => download(`/reports/${r.id}/download`) });
   const patch = (values: Partial<Configuration>) => setForm((f) => f ? { ...f, ...values } : f);
   const active = !!overview.data?.settings.master_enabled && !overview.data.settings.paused;
-  return <Card className="mb-4">
-    <CardHeader title={isBank ? 'Your bank schedules' : 'Scheduled email reports'}
+  const running = (s: Schedule) => s.enabled && !s.paused && (!isBank || active);
+  return <Card padded={false}>
+    <CardHeader className="px-5 pt-5 mb-3" icon={<CalendarClock className="h-4 w-4" />} title={isBank ? 'Your bank schedules' : 'Scheduled email reports'}
       subtitle={isBank ? 'Choose the start date, run time, repeat interval and time zone. Save, then click Start.' : 'Choose a report, recipients and delivery time.'}
-      action={editable && <Button onClick={() => {
+      action={editable && <Button icon={<Plus className="h-4 w-4" />} onClick={() => {
         const draft = initial();
         const id = new URLSearchParams(window.location.search).get('account_id');
         const account = accounts.data?.find((a) => a.id === id && !a.is_demo);
@@ -87,21 +91,27 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
         }
         setEditing(null); setForm(draft);
       }}>{isBank ? 'Set automation time' : 'Create schedule'}</Button>} />
-    {list.error && <Notice tone="danger">{errorText(list.error)}</Notice>}
-    <DataTable rows={list.data} loading={list.isLoading} rowKey={(s) => s.id} columns={[
-      { key: 'name', header: 'Schedule', cell: (s) => <div><strong>{s.name}</strong><p className="text-xs text-muted">{frequencies.find(([value]) => value === s.frequency)?.[1] ?? s.frequency} at {s.start_time.slice(0, 5)} · {s.timezone}</p></div> },
-      { key: 'dates', header: 'Run dates', cell: (s) => <div className="text-sm"><p>From {s.start_date}</p><p className="text-xs text-muted">{s.end_date ? `Until ${s.end_date}` : 'No end date'}</p></div> },
-      { key: 'status', header: 'Status', cell: (s) => !s.enabled ? 'Saved — stopped' : s.paused ? 'Paused' : isBank && !active ? 'Stopped by main switch' : 'Scheduled' },
-      { key: 'next', header: 'Next check', cell: (s) => s.enabled && !s.paused && (!isBank || active) ? local(s.next_run_at, s.timezone) : 'Starts only when you click Start' },
-      { key: 'actions', header: 'Actions', cell: (s) => <div className="flex flex-wrap gap-2">
-        {editable && <><Button size="sm" variant="outline" onClick={() => { setEditing(s.id); setForm(configuration(s)); }}>Edit</Button>
-          {s.enabled && !s.paused && (!isBank || active)
-            ? <Button size="sm" variant="outline" disabled={update.isPending} onClick={() => update.mutate({ s, enabled: false })}>Stop</Button>
-            : <Button size="sm" onClick={() => setConfirm({ schedule: s, action: 'start' })}>Start</Button>}
-          <Button size="sm" variant="outline" onClick={() => setConfirm({ schedule: s, action: 'run' })}>{isBank ? 'Check now' : 'Send now'}</Button>
-          <Button size="sm" variant="outline" onClick={() => setConfirm({ schedule: s, action: 'delete' })}>Delete</Button>
-          {!isBank && <Button size="sm" variant="outline" loading={preview.isPending} onClick={() => preview.mutate(s.id)}>Preview report</Button>}</>}
-        <Button size="sm" variant="outline" onClick={() => setHistory(s.id)}>History</Button></div> },
+    {list.error && <div className="px-5 pb-3"><Notice tone="danger">{errorText(list.error)}</Notice></div>}
+    <DataTable rows={list.data} loading={list.isLoading} rowKey={(s) => s.id} ariaLabel={isBank ? 'Bank schedules' : 'Report schedules'}
+      toolbar={{ search: { placeholder: 'Search schedules' }, exportName: isBank ? 'bank-schedules' : 'report-schedules' }} pageSize={20}
+      rowActions={(s) => [
+        ...(editable ? [
+          { label: 'Edit', icon: <Pencil />, onClick: () => { setEditing(s.id); setForm(configuration(s)); } },
+          { label: isBank ? 'Check now' : 'Send now', icon: <PlayCircle />, hint: 'Queues a real request immediately', onClick: () => setConfirm({ schedule: s, action: 'run' }) },
+          ...(!isBank ? [{ label: 'Preview report', icon: <FileSearch />, disabled: preview.isPending, onClick: () => preview.mutate(s.id) }] : []),
+        ] : []),
+        { label: 'History', icon: <History />, onClick: () => setHistory(s.id) },
+        ...(editable ? [{ label: 'Delete', icon: <Trash2 />, destructive: true, separator: true, onClick: () => setConfirm({ schedule: s, action: 'delete' }) }] : []),
+      ]}
+      empty={<EmptyState icon={<CalendarClock className="h-6 w-6" />} title={isBank ? 'No bank schedules yet' : 'No report schedules yet'} body={isBank ? 'Create a schedule to run bank checks at a saved time. Saving never starts a bank login.' : 'Schedule a report to email it to recipients automatically.'} />}
+      columns={[
+      { key: 'name', header: 'Schedule', mobile: 'title', sortable: true, value: (s) => s.name, cell: (s) => <div><p className="font-medium text-ink">{s.name}</p><p className="text-xs text-muted">{frequencies.find(([value]) => value === s.frequency)?.[1] ?? s.frequency} at {s.start_time.slice(0, 5)} · {s.timezone}</p></div> },
+      { key: 'dates', header: 'Run dates', type: 'date', sortable: true, value: (s) => s.start_date, cell: (s) => <div className="text-[13px]"><p>From {s.start_date}</p><p className="text-xs text-muted">{s.end_date ? `Until ${s.end_date}` : 'No end date'}</p></div> },
+      { key: 'status', header: 'Status', type: 'status', mobile: 'meta', filterable: true, value: (s) => !s.enabled ? 'Saved — stopped' : s.paused ? 'Paused' : isBank && !active ? 'Stopped by main switch' : 'Scheduled', cell: (s) => !s.enabled ? <Badge tone="neutral" dot>Saved — stopped</Badge> : s.paused ? <Badge tone="warning" dot>Paused</Badge> : isBank && !active ? <Badge tone="warning" dot>Stopped by main switch</Badge> : <Badge tone="success" dot>Scheduled</Badge> },
+      { key: 'next', header: 'Next check', type: 'date', value: (s) => running(s) ? s.next_run_at ?? '' : 'Starts only when you click Start', cell: (s) => running(s) ? local(s.next_run_at, s.timezone) : <span className="text-muted">Starts only when you click Start</span> },
+      { key: 'control', header: <span className="sr-only">Start or stop</span>, label: 'Start / stop', align: 'right', hideable: false, mobile: 'meta', value: (s) => running(s) ? 'Running' : 'Stopped', cell: (s) => editable ? (running(s)
+          ? <Button size="sm" variant="outline" icon={<Square className="h-3.5 w-3.5" />} disabled={update.isPending} onClick={() => update.mutate({ s, enabled: false })}>Stop</Button>
+          : <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} onClick={() => setConfirm({ schedule: s, action: 'start' })}>Start</Button>) : null },
     ]} />
     <Modal open={!!form} onClose={() => setForm(null)} title={isBank ? 'Set up a bank schedule' : 'Set up email reports'} size="xl">
       {form && <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
@@ -109,12 +119,12 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
         {isBank && <Notice>Saving keeps this schedule stopped. A bank check starts only after you choose Start or confirm Check now.</Notice>}
         <Field label="Schedule name"><Input placeholder="For example: Morning bank check" maxLength={120} value={form.name} onChange={(e) => patch({ name: e.target.value })} /></Field>
         <Field label="Schedule country" hint="Choose the country first. Only bank accounts in this country are offered. Time zones follow the selected country."><Select value={form.country} onChange={e=>{const c=options.data?.countries.find(c=>c.code===e.target.value);patch({country:e.target.value,timezone:c?.timezones[0] ?? 'UTC',account_ids:[]});}}>{options.data?.countries.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</Select></Field>
-        <fieldset className="rounded-xl border border-line p-3 space-y-2"><legend className="px-1 text-sm font-medium">Bank accounts</legend>
+        <fieldset className="rounded-lg border border-line p-3 space-y-1"><legend className="px-1 text-[13px] font-medium">Bank accounts</legend>
           {accounts.isLoading && <p className="text-sm text-muted">Loading your accounts…</p>}
           {accounts.error && <Notice tone="danger">Accounts could not load. <Button type="button" size="sm" onClick={() => accounts.refetch()}>Try again</Button></Notice>}
           {accounts.data?.length === 0 && <p className="text-sm text-muted">Add your bank account from Accounts first.</p>}
-          {accounts.data?.filter((a) => !a.is_demo && a.country_code === form.country).map((a) => <label key={a.id} className="flex items-center gap-3 rounded-lg p-2 hover:bg-surface-2 cursor-pointer">
-            <input type="checkbox" checked={form.account_ids.includes(a.id)} onChange={(e) => {
+          {accounts.data?.filter((a) => !a.is_demo && a.country_code === form.country).map((a) => <label key={a.id} className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-surface-2 cursor-pointer text-sm">
+            <input type="checkbox" className="h-4 w-4 rounded border-line-strong accent-brand-700" checked={form.account_ids.includes(a.id)} onChange={(e) => {
               const ids = e.target.checked ? [...form.account_ids, a.id] : form.account_ids.filter((id) => id !== a.id);
               const country = options.data?.countries.find((c) => c.code === a.country_code);
               patch({ account_ids: ids, ...(e.target.checked && form.account_ids.length === 0 && country ? {
@@ -131,7 +141,7 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
           <Field label="Time zone" hint="Run times use this country?s local time zone."><Select value={form.timezone} onChange={(e) => patch({ timezone: e.target.value })}>
             {Array.from(new Set([form.timezone, ...(options.data?.countries.find((c) => c.code === form.country)?.timezones ?? [])])).map((tz) => <option key={tz}>{tz}</option>)}</Select></Field>
           {form.frequency === 'weekly' && <fieldset><legend className="label">Days of the week</legend><div className="flex flex-wrap gap-3">
-            {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day, i) => <label key={day} className="text-sm"><input type="checkbox" checked={form.weekdays.includes(i)} onChange={(e) => patch({ weekdays: e.target.checked ? [...form.weekdays, i] : form.weekdays.filter((d) => d !== i) })} /> {day}</label>)}
+            {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day, i) => <label key={day} className="inline-flex items-center gap-1.5 text-sm"><input type="checkbox" className="h-4 w-4 rounded border-line-strong accent-brand-700" checked={form.weekdays.includes(i)} onChange={(e) => patch({ weekdays: e.target.checked ? [...form.weekdays, i] : form.weekdays.filter((d) => d !== i) })} /> {day}</label>)}
           </div></fieldset>}
           {form.frequency === 'monthly' && <Field label="Day of month"><Input type="number" min={1} max={31} value={form.month_day} onChange={(e) => patch({ month_day: +e.target.value })} /></Field>}
           {form.frequency === 'custom' && <Field label="Cron expression"><Input required value={form.cron} onChange={(e) => patch({ cron: e.target.value })} /></Field>}
@@ -144,7 +154,7 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
           <Field label="CC recipients"><Input value={form.cc.join(',')} onChange={(e) => patch({ cc: e.target.value.split(',') })} /></Field>
           <Toggle label="Enable scheduled delivery" checked={form.enabled} onChange={(v) => patch({ enabled: v })} />
         </div>}
-        <details className="rounded-xl border border-line p-3"><summary className="cursor-pointer text-sm font-medium">More options (optional)</summary><div className="grid sm:grid-cols-2 gap-3 mt-4">
+        <details className="rounded-lg border border-line p-3"><summary className="cursor-pointer text-[13px] font-medium">More options (optional)</summary><div className="grid sm:grid-cols-2 gap-3 mt-4">
 
           <Field label="Maximum attempts"><Input type="number" min={1} max={10} value={form.max_attempts} onChange={(e) => patch({ max_attempts: +e.target.value })} /></Field>
           <Field label="Retry delay (seconds)"><Input type="number" min={5} max={3600} value={form.retry_delay_seconds} onChange={(e) => patch({ retry_delay_seconds: +e.target.value })} /></Field>
@@ -154,7 +164,7 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
           {!isBank && <><Field label="Report period from"><Input type="date" value={form.date_from ?? ''} onChange={(e) => patch({ date_from: e.target.value || null })} /></Field>
             <Field label="Report period to"><Input type="date" value={form.date_to ?? ''} onChange={(e) => patch({ date_to: e.target.value || null })} /></Field></>}
         </div></details>
-        <Button type="submit" loading={save.isPending} disabled={accounts.isLoading || accounts.isError}>Save schedule</Button>
+        <div className="flex justify-end gap-2 pt-1"><Button type="button" variant="outline" onClick={() => setForm(null)}>Cancel</Button><Button type="submit" loading={save.isPending} disabled={accounts.isLoading || accounts.isError}>Save schedule</Button></div>
       </form>}
     </Modal>
     <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} loading={confirmed.isPending} onConfirm={() => confirmed.mutate(undefined)}
@@ -163,11 +173,11 @@ export function NamedSchedules({ kind }: { kind: 'automation' | 'report' }) {
       body={confirm?.action === 'delete' ? 'This removes the saved schedule. Your bank account and completed activity remain available.' : confirm?.action === 'run' ? 'This immediately queues a real request. Bank authentication may be required. Continue?'
         : `Checks follow the saved time in ${confirm?.schedule.timezone ?? ''}. ${isBank && !active ? 'Automatic checks will be switched on; other schedules you previously started can also run.' : ''} Saving alone never starts a check.`} />
     <Modal open={!!history} onClose={() => setHistory(null)} title="Schedule history" size="xl">
-      <DataTable rows={log.data} loading={log.isLoading} error={log.error} rowKey={(j) => j.id} columns={[
-        { key: 'time', header: 'Time', cell: (j) => new Date(j.created_at).toLocaleString('en-GB') },
-        { key: 'status', header: 'Status', cell: (j) => j.status },
-        { key: 'result', header: 'Result', cell: (j) => j.error_message ?? j.progress_message ?? 'Waiting' },
-        { key: 'details', header: 'Details', cell: (j) => <Button size="sm" onClick={() => setJob(j.id)}>View</Button> },
+      <DataTable rows={log.data} loading={log.isLoading} error={log.error} rowKey={(j) => j.id} ariaLabel="Schedule history" toolbar={{ exportName: 'schedule-history' }} pageSize={20}
+        rowActions={(j) => [{ label: 'View', icon: <History />, hint: 'Job logs and screenshots', onClick: () => setJob(j.id) }]} columns={[
+        { key: 'time', header: 'Time', type: 'date', mobile: 'title', sortable: true, value: (j) => j.created_at, cell: (j) => new Date(j.created_at).toLocaleString('en-GB') },
+        { key: 'status', header: 'Status', type: 'status', mobile: 'meta', filterable: true, value: (j) => j.status, cell: (j) => <StatusBadge status={j.status} /> },
+        { key: 'result', header: 'Result', fill: true, cell: (j) => <span className="text-[13px] text-muted">{j.error_message ?? j.progress_message ?? 'Waiting'}</span> },
       ]} />
     </Modal>
     <JobDetailModal jobId={job} onClose={() => setJob(null)} />

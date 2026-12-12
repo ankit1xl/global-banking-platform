@@ -14,7 +14,7 @@ from app.automation import queue
 from app.core.config import get_settings
 from app.core.errors import NotFound, ValidationFailed
 from app.models.banking import BankAccount
-from app.models.statements import Statement, StatementParsingJob
+from app.models.statements import Statement, StatementFile, StatementParsingJob
 from app.models.transactions import Transaction
 from app.services.banking import get_account
 from app.statements import storage
@@ -32,12 +32,37 @@ def _get(db, tenant_id: uuid.UUID, statement_id: uuid.UUID) -> Statement:
     return st
 
 
+def filter_statement_details(query, tenant_id, *, bank_id=None, country=None, currency=None, file_format=None, q=None):
+    accounts = select(BankAccount.id).where(BankAccount.tenant_id == tenant_id)
+    if bank_id:
+        accounts = accounts.where(BankAccount.institution_id == bank_id)
+    if country:
+        accounts = accounts.where(BankAccount.country_code == country.upper())
+    if bank_id or country:
+        query = query.where(Statement.account_id.in_(accounts))
+    if currency:
+        query = query.where(Statement.currency == currency.upper())
+    if file_format or q:
+        files = select(StatementFile.id).where(StatementFile.tenant_id == tenant_id)
+        if file_format:
+            files = files.where(StatementFile.detected_format == file_format)
+        if q:
+            files = files.where(StatementFile.original_filename.icontains(q, autoescape=True))
+        query = query.where(Statement.file_id.in_(files))
+    return query
+
+
 @router.get("")
 def list_statements(db: DB, p: Principal = require("statements:read"), account_id: uuid.UUID | None = None,
                     status: str | None = None, archived: bool = False, source: str | None = None, date_from: date | None = None,
-                    date_to: date | None = None, page: int = Query(1, ge=1),
+                    date_to: date | None = None, bank_id: uuid.UUID | None = None, country: str | None = None,
+                    currency: str | None = None, file_format: str | None = None, q: str | None = Query(None, max_length=200), page: int = Query(1, ge=1),
                     page_size: int = Query(25, ge=1, le=200)) -> dict:
+    filename_query = q
     q = select(Statement).where(Statement.tenant_id == p.tenant_id, Statement.deleted_at.is_not(None) if archived else Statement.deleted_at.is_(None))
+    q = filter_statement_details(q, p.tenant_id, bank_id=bank_id, country=country, currency=currency, file_format=file_format, q=filename_query)
+    if date_from and date_to and date_from > date_to:
+        raise ValidationFailed("From date must not be after To date")
     if account_id:
         q = q.where(Statement.account_id == account_id)
     if status:

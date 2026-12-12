@@ -14,15 +14,33 @@ scheduler tick (30 s, advisory-locked)
         └─ daily_report (defers itself until the run's other jobs finish, max 2 h)
 ```
 
-Eligible account = not deleted, automation switch on, connection not disconnected.
+Eligible account = not deleted, automation switch on, account not paused, connection authorised through a
+remote method (never manual statement import), and the provider configured. Accounts may run on the
+organisation schedule or their own per-account cron + time zone (`sync_schedule`).
 
 ## Job states
 
 `queued → running → succeeded`
 `running → retry_scheduled → queued…` (retryable error, attempts < max)
 `running → failed` (permanent error or attempts exhausted → *Failed background job* notification)
-`running → awaiting_user` (OTP/CAPTCHA/re-auth; not counted as an attempt) → user resumes → `queued`
+`running → awaiting_user` (OTP/CAPTCHA/re-auth/consent; not counted as an attempt) → user resumes → `queued`
+`running → queued` (DataNotReady: the provider accepted the request but produces data asynchronously — e.g.
+an Account Aggregator data session; the job defers without consuming an attempt and its adapter state, such
+as the session id, is persisted in the job payload)
 `queued|retry_scheduled|awaiting_user → cancelled`; running jobs honour `cancel_requested` at the next checkpoint.
+
+At most one active `collect_account` job per account exists at a time — enforced by a partial unique index,
+not only in code — so a manual "Run sync now" and a scheduled run can never duplicate collection.
+
+## Per-account automation state (shown in the UI, computed from real signals)
+
+`not_configured` · `provider_setup_required` · `authorization_required` · `ready` · `scheduled` ·
+`running` · `waiting_for_user` · `paused` · `failed` · `degraded` · `healthy`.
+
+**Health policy — an account record existing is never enough to be `healthy`:**
+`healthy` requires a collection that genuinely SUCCEEDED against the live provider within the last 48 h with
+no newer failure. 1–2 failures or a stale last-success → `degraded`; 3+ → `failing`; never verified →
+`unknown`; a manual-import-only account has no live connection, so → `not_applicable` (never `healthy`).
 
 ## Guarantees
 

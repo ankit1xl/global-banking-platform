@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock } from 'lucide-react';
+import { Eye, EyeOff, LogIn } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Field, Input } from '@/components/ui/primitives';
@@ -45,32 +45,31 @@ export default function Login() {
   };
 
   return (
-    <AuthLayout title="Sign in" subtitle="Welcome back. Sign in to your banking workspace.">
+    <AuthLayout title="Sign in" subtitle="Welcome back. Sign in to your banking workspace."
+      footer={<>New to Meridian? <Link className="link" to="/register">Create a workspace</Link></>}>
       <form onSubmit={submit} className="space-y-4" noValidate>
-        {loginMessage && <Notice>{loginMessage}</Notice>}
-        {error && <Notice tone="danger">{error}</Notice>}
-        {verificationNeeded && <Link className="link block text-sm" to="/verify-email" state={{ email }}>Resend verification email</Link>}
+        {loginMessage && <Notice tone="success">{loginMessage}</Notice>}
+        {error && <Notice tone="danger" action={verificationNeeded && <Link className="link text-sm whitespace-nowrap" to="/verify-email" state={{ email }}>Resend verification email</Link>}>{error}</Notice>}
         <Field label="Email address" htmlFor="email" error={fieldErr.email}>
           <Input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)}
-            aria-invalid={!!fieldErr.email} placeholder="you@company.com" />
+            aria-invalid={!!fieldErr.email} placeholder="you@company.com" autoFocus />
         </Field>
         <Field label="Password" htmlFor="password" error={fieldErr.password}>
           <div className="relative">
             <Input id="password" type={show ? 'text' : 'password'} autoComplete="current-password" value={password}
               onChange={(e) => setPassword(e.target.value)} aria-invalid={!!fieldErr.password} className="pr-10" />
             <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-muted hover:text-ink">
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted hover:text-ink hover:bg-surface-2">
               {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
         </Field>
-        <div className="text-right"><Link className="link text-sm" to="/forgot-password">Forgot password?</Link></div>
-        <Button type="submit" className="w-full justify-center" size="lg" loading={loading} icon={<Lock className="h-4 w-4" />}>
+        <div className="flex items-center justify-end -mt-1"><Link className="link text-[13px]" to="/forgot-password">Forgot password?</Link></div>
+        <Button type="submit" className="w-full justify-center" size="lg" loading={loading} icon={<LogIn className="h-4 w-4" />}>
           Sign in
         </Button>
         <p className="text-[12px] text-muted text-center">Accounts lock for 15 minutes after five failed attempts.</p>
       </form>
-      <p className="mt-6 text-center text-sm text-muted">New to Meridian? <Link className="link" to="/register">Create a workspace</Link></p>
     </AuthLayout>
   );
 }

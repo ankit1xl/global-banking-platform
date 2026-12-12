@@ -19,6 +19,14 @@ from app.integrations.finzola.contracts import (DestinationInput, Domain, Gatewa
 from app.models.automation import AutomationJob
 from app.models.finzola import FinzolaDelivery, FinzolaDestination, FinzolaItem, FinzolaMapping, FinzolaRecord
 
+
+def require_organisation_scope(p):
+    """Finzola records and deliveries are organisation-wide; account-restricted users never see them."""
+    if (p.user.preferences or {}).get("account_ids") is not None:
+        from app.core.errors import Forbidden
+        raise Forbidden("This organisation-wide data requires organisation-wide account access")
+
+
 router = APIRouter(prefix="/integrations/finzola", tags=["finzola"])
 
 
@@ -70,6 +78,7 @@ def fetch_now(db: DB, p: Principal = require("settings:manage")):
 @router.get("/custom-api/data/{domain}")
 def records(domain: Domain, db: DB, p: Principal = require("settings:read"),
             page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100)):
+    require_organisation_scope(p)
     query = select(FinzolaRecord).where(FinzolaRecord.tenant_id == p.tenant_id, FinzolaRecord.domain == domain)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.scalars(query.order_by(FinzolaRecord.external_id).offset((page - 1) * page_size).limit(page_size)).all()
@@ -101,6 +110,7 @@ def export_response(rows, format, name):
 @router.get("/custom-api/data/{domain}/export")
 def export_records(domain: Domain, db: DB, p: Principal = require("settings:read"),
                    format: str = Query("csv", pattern="^(csv|json)$")):
+    require_organisation_scope(p)
     rows = db.scalars(select(FinzolaRecord).where(FinzolaRecord.tenant_id == p.tenant_id, FinzolaRecord.domain == domain)
                       .order_by(FinzolaRecord.external_id).limit(10000)).all()
     audit_action(db, p, "records.export", domain=domain)
@@ -200,6 +210,7 @@ def review_bank(statement_id: uuid.UUID, body: ReviewInput, db: DB,
 
 @router.get("/outbound")
 def outbound_status(db: DB, p: Principal = require("settings:read"), page: int = Query(1, ge=1)):
+    require_organisation_scope(p)
     rows = db.scalars(select(FinzolaDestination).where(FinzolaDestination.tenant_id == p.tenant_id,
                                                       FinzolaDestination.deleted_at.is_(None))).all()
     query = select(FinzolaDelivery).where(FinzolaDelivery.tenant_id == p.tenant_id)

@@ -104,4 +104,4 @@ def to_pdf(data: ReportData) -> bytes:
 
 RENDERERS = {"xlsx": to_xlsx, "csv": to_csv, "pdf": to_pdf}
 MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv": "text/csv",
-        "pdf": "application/pdf"}
+        "pdf": "application/pdf", "html": "text/html; charset=utf-8"}

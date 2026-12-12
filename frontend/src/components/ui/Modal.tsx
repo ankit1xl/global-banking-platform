@@ -67,15 +67,15 @@ export function Modal({ open, onClose, title, description, children, footer, siz
               'rounded-t-2xl sm:rounded-2xl', WIDTH[size])}
             initial={{ opacity: 0, y: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.98 }} transition={{ type: 'spring', stiffness: 420, damping: 34 }}>
-            <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-3">
+            <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-3 border-b border-line/70">
               <div className="min-w-0">
                 <h2 id={titleId} className="text-base font-semibold text-ink">{title}</h2>
-                {description && <p id={descId} className="mt-1 text-[13px] text-muted">{description}</p>}
+                {description && <p id={descId} className="mt-0.5 text-[13px] text-muted leading-relaxed">{description}</p>}
               </div>
               <button data-close onClick={onClose} aria-label="Close dialog"
                 className="rounded-md p-1.5 text-muted hover:text-ink hover:bg-surface-2"><X className="h-4 w-4" /></button>
             </div>
-            <div className="px-5 pb-5 overflow-y-auto">{children}</div>
+            <div className="px-5 py-5 overflow-y-auto">{children}</div>
             {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3.5 bg-surface-2/60 rounded-b-2xl">{footer}</div>}
           </motion.div>
         </div>
@@ -91,7 +91,7 @@ export function ConfirmDialog({ open, onClose, onConfirm, title, body, confirmLa
   return (
     <Modal open={open} onClose={onClose} size="sm" title={
       <span className="flex items-center gap-2">
-        {destructive && <AlertTriangle className="h-4 w-4 text-red-600" aria-hidden />}{title}
+        {destructive && <AlertTriangle className="h-4 w-4 text-danger-600" aria-hidden />}{title}
       </span>}
       footer={<>
         <Button variant="outline" onClick={onClose}>Cancel</Button>

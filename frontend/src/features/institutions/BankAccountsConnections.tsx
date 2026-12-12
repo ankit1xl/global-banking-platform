@@ -1,13 +1,16 @@
+/* featureos:table-standard-format1@1.8.2 */
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { FileText, KeyRound, Landmark, PlugZap, RefreshCw } from 'lucide-react';
 import { accountsApi, institutionsApi } from '@/services/api';
 import { useAuth } from '@/stores/auth';
 import type { Account } from '@/types/api';
-import { Badge, Button, Card, CardHeader, Field, Input, Select, StatusBadge } from '@/components/ui/primitives';
-import { Notice, StatCard } from '@/components/ui/layout';
+import { Badge, Button, Card, CardHeader, Field, Initials, Input, Select, StatusBadge } from '@/components/ui/primitives';
+import { MetricCard, Notice } from '@/components/ui/layout';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
-import { EmptyState, ErrorState } from '@/components/ui/States';
+import { ActionMenu } from '@/components/ui/Menu';
+import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { dateTime } from '@/utils/format';
 
 type StateKey = 'connected' | 'upload' | 'approval' | 'error' | 'pending' | 'disconnected' | 'demo';
@@ -27,12 +30,14 @@ const methods:Record<string,string>={manual_statement_import:'Statement upload',
 const bankKey=(a:Account)=>`${a.country_code}:${a.institution.name.trim().toLowerCase().replace(/\s+/g,' ')}`;
 
 export function BankAccountsConnections() {
+  const navigate=useNavigate();
   const can=useAuth(s=>s.can);
   const [search,setSearch]=useState('');
   const [country,setCountry]=useState('');
   const [bank,setBank]=useState('');
   const [status,setStatus]=useState('');
   const [page,setPage]=useState(1);
+  const [pageSize,setPageSize]=useState(20);
   const accounts=useQuery({queryKey:['accounts'],queryFn:()=>accountsApi.list(),refetchInterval:15000});
   const countries=useQuery({queryKey:['countries'],queryFn:institutionsApi.countries});
   const names=new Map(countries.data?.map(c=>[c.code,c.name]) ?? []);
@@ -40,13 +45,12 @@ export function BankAccountsConnections() {
   const visible=(accounts.data ?? []).filter(a=>(!country || a.country_code===country) && (!bank || bankKey(a)===bank) && (!status || connectionState(a).key===status) && (!search.trim() || `${a.institution.name} ${a.nickname} ${a.account_number_masked} ${a.holder_name ?? ''}`.toLowerCase().includes(search.trim().toLowerCase())));
   visible.sort((a,b)=>a.institution.name.localeCompare(b.institution.name) || a.nickname.localeCompare(b.nickname));
   const bankCount=new Set(visible.map(bankKey)).size;
-  const pageSize=20;
   const currentPage=Math.min(page,Math.max(1,Math.ceil(visible.length/pageSize)));
 
   const connected=visible.filter(a=>connectionState(a).key==='connected').length;
   if(accounts.isError) return <Card><ErrorState error={accounts.error} onRetry={()=>void accounts.refetch()}/></Card>;
   return <div className="space-y-4">
-    <Card><CardHeader title="Bank accounts & connection status" subtitle="All your accounts in one table. Each row shows its bank, country and actual connection status." action={<Button variant="outline" loading={accounts.isFetching} onClick={()=>void accounts.refetch()}>Refresh status</Button>}/>
+    <Card><CardHeader title="Bank accounts & connection status" subtitle="All your accounts in one table. Each row shows its bank, country and actual connection status." action={<Button variant="outline" size="sm" icon={<RefreshCw className="h-3.5 w-3.5"/>} loading={accounts.isFetching} onClick={()=>void accounts.refetch()}>Refresh status</Button>}/>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Field label="Search bank or account"><Input placeholder="Bank, account name or last digits" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></Field>
         <Field label="Account country"><Select value={country} onChange={e=>{setCountry(e.target.value);setBank('');setPage(1);}}><option value="">All countries</option>{[...new Set(accounts.data?.map(a=>a.country_code) ?? [])].sort().map(c=><option key={c} value={c}>{names.get(c) ?? c}</option>)}</Select></Field>
@@ -55,23 +59,27 @@ export function BankAccountsConnections() {
       </div>
     </Card>
     <Notice>A statement upload account is not a live bank connection. Check the connection status and last successful sync in each account row.</Notice>
-    {accounts.isLoading ? <Card><p role="status">Loading your bank accounts...</p></Card> : <>
-      <div className="grid gap-3 sm:grid-cols-3"><StatCard label="Banks in this view" value={bankCount}/><StatCard label="Accounts in this view" value={visible.length}/><StatCard label="Connected live accounts" value={connected}/></div>
-      {!visible.length && <Card><EmptyState title={accounts.data?.length?'No matching bank accounts':'No bank accounts added yet'} body={accounts.data?.length?'Change the country, bank, status or search filters.':'Add an account under a bank to see its connection here. Banks without accounts remain in Banks Directory.'} action={can('accounts:write') && <Link className="link" to="/accounts?add=1">Add bank account</Link>}/></Card>}
+    {accounts.isLoading ? <Card padded={false}><p role="status" className="sr-only">Loading your bank accounts...</p><TableSkeleton/></Card> : <>
+      <div className="grid gap-3 grid-cols-1 xs:grid-cols-3"><MetricCard label="Banks in this view" value={bankCount} icon={<Landmark/>}/><MetricCard label="Accounts in this view" value={visible.length}/><MetricCard label="Connected live accounts" value={connected} tone="olive"/></div>
+      {!visible.length && <Card><EmptyState icon={<Landmark className="h-6 w-6"/>} title={accounts.data?.length?'No matching bank accounts':'No bank accounts added yet'} body={accounts.data?.length?'Change the country, bank, status or search filters.':'Add an account under a bank to see its connection here. Banks without accounts remain in Banks Directory.'} action={can('accounts:write') && <Link className="link" to="/accounts?add=1">Add bank account</Link>}/></Card>}
       {!!visible.length && <Card padded={false}>
-          <DataTable rows={visible.slice((currentPage-1)*pageSize,currentPage*pageSize)} rowKey={a=>a.id} columns={[
-            {key:'bank',header:'Bank',mobile:'meta',cell:a=><div><p className="font-medium">{a.institution.name}</p><p className="text-xs text-muted mt-1">{names.get(a.country_code) ?? a.country_code}</p></div>},
-            {key:'account',header:'Account',mobile:'title',cell:a=><div><Link className="link font-medium" to={`/accounts/${a.id}`}>{a.nickname}</Link><p className="text-xs text-muted mt-1">{a.account_number_masked}</p>{a.holder_name && <p className="text-xs text-muted">{a.holder_name}</p>}</div>},
-            {key:'type',header:'Type / currency',mobile:'meta',cell:a=><span className="text-sm">{a.account_type.replaceAll('_',' ')} | {a.currency}</span>},
-            {key:'method',header:'Connection method',cell:a=><div className="text-sm">{methods[a.connection?.connection_method ?? ''] ?? 'Not configured'}{a.connection?.provider_name && <p className="text-xs text-muted mt-1">{a.connection.provider_name}</p>}</div>},
-            {key:'status',header:'Connection status',cell:a=>{const state=connectionState(a);return <div><Badge tone={state.tone}>{state.label}</Badge>{a.connection_health==='degraded' && <p className="text-xs text-amber-600 mt-1">Last check needs attention</p>}</div>;}},
-            {key:'sync',header:'Last successful sync',cell:a=><span className="text-sm">{a.last_successful_sync_at?dateTime(a.last_successful_sync_at):'No successful sync recorded'}</span>},
-            {key:'automation',header:'Bank check',cell:a=>a.automation?<StatusBadge status={a.automation.status}/>:<span className="text-sm text-muted">Not scheduled</span>},
-            {key:'actions',header:'Actions',cell:a=><div className="flex flex-wrap gap-3"><Link className="link text-sm" to={`/accounts/${a.id}`}>View account</Link><Link className="link text-sm" to={`/statements?account_id=${a.id}`}>Saved statements</Link>{can('connections:manage') && <Link className="link text-sm" to={`/accounts/${a.id}?connect=1`}>Manage connection</Link>}</div>},
+          <DataTable rows={visible.slice((currentPage-1)*pageSize,currentPage*pageSize)} rowKey={a=>a.id} ariaLabel="Bank accounts and connection status" defaultHidden={['type','automation']}
+            toolbar={{search:false,exportName:'bank-accounts-connections',summary:`${visible.length.toLocaleString('en-GB')} account${visible.length===1?'':'s'}`}} columns={[
+            {key:'bank',header:'Bank',type:'text',mobile:'meta',pin:'left',value:a=>`${a.institution.name} ${names.get(a.country_code) ?? a.country_code}`,cell:a=><div className="flex items-center gap-2.5"><Initials name={a.institution.name} size="sm"/><div className="leading-tight"><p className="font-medium text-ink">{a.institution.name}</p><p className="text-xs text-muted">{names.get(a.country_code) ?? a.country_code}</p></div></div>},
+            {key:'account',header:'Account',type:'text',mobile:'title',hideable:false,fill:true,value:a=>`${a.nickname} ${a.account_number_masked} ${a.holder_name ?? ''}`,cell:a=><div className="leading-tight min-w-0"><Link className="link font-medium" to={`/accounts/${a.id}`}>{a.nickname}</Link><p className="text-xs text-muted truncate"><span>{a.account_number_masked}</span><span> · {a.currency}</span>{a.holder_name && <span> · {a.holder_name}</span>}</p></div>},
+            {key:'type',header:'Type / currency',type:'text',filterable:true,value:a=>`${a.account_type.replaceAll('_',' ')} | ${a.currency}`,cell:a=><span className="text-[13px]">{a.account_type.replaceAll('_',' ')} | {a.currency}</span>},
+            {key:'method',header:'Connection method',type:'text',filterable:true,value:a=>methods[a.connection?.connection_method ?? ''] ?? 'Not configured',cell:a=><div className="text-[13px] leading-tight">{methods[a.connection?.connection_method ?? ''] ?? 'Not configured'}{a.connection?.provider_name && <p className="text-xs text-muted">{a.connection.provider_name}</p>}</div>},
+            {key:'status',header:'Connection status',type:'status',filterable:true,value:a=>connectionState(a).label,cell:a=>{const state=connectionState(a);return <div><Badge tone={state.tone} dot>{state.label}</Badge>{a.connection_health==='degraded' && <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">Last check needs attention</p>}</div>;}},
+            {key:'sync',header:'Last sync',label:'Last successful sync',type:'date',value:a=>a.last_successful_sync_at ?? '',cell:a=><span className="text-[13px]">{a.last_successful_sync_at?dateTime(a.last_successful_sync_at):<span className="text-muted">None yet</span>}</span>},
+            {key:'automation',header:'Bank check',type:'status',value:a=>a.automation?.status ?? 'Not scheduled',cell:a=>a.automation?<StatusBadge status={a.automation.status}/>:<span className="text-[13px] text-muted">Not scheduled</span>},
+            {key:'actions',header:<span className="sr-only">Actions</span>,label:'Actions',type:'actions',align:'right',hideable:false,cell:a=><div className="flex items-center justify-end gap-2 text-[13px]"><Link className="link whitespace-nowrap" to={`/accounts/${a.id}`}>View account</Link><ActionMenu label={`Actions for ${a.nickname}`} items={[
+              {label:'Bank login setup',icon:<KeyRound/>,onClick:()=>navigate(`/accounts/${a.id}#bank-login`)},
+              {label:'Saved statements',icon:<FileText/>,onClick:()=>navigate(`/statements?account_id=${a.id}`)},
+              ...(can('connections:manage')?[{label:'Manage connection',icon:<PlugZap/>,onClick:()=>navigate(`/accounts/${a.id}?connect=1`)}]:[]),
+            ]}/></div>},
           ]}/>
-        <Pagination page={currentPage} pages={Math.ceil(visible.length/pageSize)} total={visible.length} pageSize={pageSize} onPage={setPage}/>
+        <Pagination page={currentPage} pages={Math.ceil(visible.length/pageSize)} total={visible.length} pageSize={pageSize} onPage={setPage} onPageSize={n=>{setPageSize(n);setPage(1);}}/>
       </Card>}
-
     </>}
   </div>;
 }

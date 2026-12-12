@@ -1,3 +1,4 @@
+from app.models.expenses import ExpenseAssignment, ExpenseBudget, ExpenseBudgetAlert, ExpenseReportShare, ExpenseShareAccess
 from app.models.automation import AutomationJob, AutomationJobLog, AutomationSettings
 from app.models.platform import SaasPlan, TenantSubscription, PlatformSetting
 from app.models.intelligence import StatementAnalysis
@@ -12,6 +13,7 @@ from app.models.transactions import BookEntry, Transaction, TransactionCategory
 from app.models.finzola import FinzolaRecord, FinzolaMapping, FinzolaItem, FinzolaDestination, FinzolaDelivery
 
 __all__ = [
+    "ExpenseAssignment", "ExpenseBudget", "ExpenseBudgetAlert", "ExpenseReportShare", "ExpenseShareAccess",
     "StatementAnalysis",
     "SaasPlan", "TenantSubscription", "PlatformSetting",
     "Schedule", "ScheduleAccount", "BalanceAlert",

@@ -297,9 +297,18 @@ def autofill_customer_id(page, profile: BrowserProfile, customer_id: str) -> Non
         read_only_click(page.locator(profile.continue_selector), profile.continue_selector)
 
 
-def submit_saved_login(page, profile: BrowserProfile, customer_id: str, password: str) -> None:
+def submit_saved_login(page, profile: BrowserProfile, customer_id: str, password: str, extra_credentials: dict | None = None) -> None:
     if not customer_id or not password or not profile.public()["capabilities"]["saved_login"]:
         raise ConfigurationMissing("Save credentials and review this bank's login fields before authenticating")
+    for key, selector in profile.login_extra_selectors.items():
+        value = (extra_credentials or {}).get(key)
+        if not value:
+            raise ConfigurationMissing("Complete the additional login identity fields for this bank")
+        extra = page.locator(selector)
+        extra.wait_for(state="visible", timeout=15000)
+        if extra.count()!=1 or extra.get_attribute("type") not in (None,"text","email") or extra.get_attribute("autocomplete")=="one-time-code":
+            raise ProfileReviewRequired("An additional login field changed; credentials were not submitted")
+        extra.fill(value)
     autofill_customer_id(page, profile, customer_id)
     field = page.locator(profile.password_selector)
     field.wait_for(state="visible", timeout=15000)
@@ -404,11 +413,11 @@ def session_review(page, masked_number, access_state, qr_option_selected):
 def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
              date_from: date, date_to: date, progress, login_only: bool = False, password: str = "",
     on_review=None, verification_wait_seconds: int | None = None, on_statement_screenshot=None,
-    qr_login: bool = False, session_control=None, on_collected=None, keep_open_on_error_seconds: int = 0) -> list[tuple[str, bytes]]:
+    qr_login: bool = False, session_control=None, on_collected=None, keep_open_on_error_seconds: int = 0, extra_credentials: dict | None = None) -> list[tuple[str, bytes]]:
     settings = get_settings()
     if not settings.browser_automation_enabled:
         raise ConfigurationMissing("Set BROWSER_AUTOMATION_ENABLED=true on the local Windows desktop")
-    if qr_login and (customer_id or password):
+    if qr_login and (customer_id or password or extra_credentials):
         raise ConfigurationMissing("QR login must not submit a Customer ID or password")
     if not login_only and not profile.retrieval_supported:
         raise ConfigurationMissing("Statement retrieval requires a reviewed, permitted bank profile")
@@ -452,7 +461,7 @@ def retrieve(profile: BrowserProfile, *, customer_id: str, masked_number: str,
                     progress(15, "Bank QR login selected; scan and approve with the official bank app" if qr_option_opened else
                              "Bank page is loading its QR option; waiting for the login control")
                 elif password:
-                    submit_saved_login(page, profile, customer_id, password)
+                    submit_saved_login(page, profile, customer_id, password, extra_credentials)
                     progress(15, "Bank login submitted; complete OTP, CAPTCHA or app approval on the bank page")
                 else:
                     autofill_customer_id(page, profile, customer_id)

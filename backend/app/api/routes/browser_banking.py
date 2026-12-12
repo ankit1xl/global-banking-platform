@@ -37,13 +37,13 @@ class SavedBankLogin(BaseModel):
     profile_key: str = Field(pattern=r"^[a-z0-9_]{2,60}$")
     customer_id: str = Field(min_length=1, max_length=120)
     password: SecretStr | None = Field(default=None, min_length=1, max_length=1024)
+    save_password: bool = False
 
 
 def scoped_credentials(account, profile):
     credentials = decrypt_json(account.browser_identifier_encrypted, str(account.tenant_id)) \
         if account.browser_identifier_encrypted else {}
     if credentials.get("scope") == profile.credential_scope:
-        credentials.pop("password", None)
         return credentials
     # Legacy records held an identifier only. Never reuse a password across scopes.
     if "scope" not in credentials:
@@ -67,8 +67,8 @@ def save_bank_login(account_id: uuid.UUID, body: SavedBankLogin, db: DB,
     db.execute(select(type(account).id).where(type(account).id == account.id).with_for_update())
     profile = profile_for(db, p.tenant_id, body.profile_key)
     validate_account_profile(account, profile)
-    if body.password is not None:
-        raise ValidationFailed("Bank passwords are never stored. Enter your password only on the official bank website")
+    if body.password is not None and (not body.save_password or not profile.public()["capabilities"]["password_storage"]):
+        raise ValidationFailed("Password saving requires your explicit consent and reviewed login fields for this bank")
     customer_id = body.customer_id.strip()
     if not customer_id:
         raise ValidationFailed("Enter your Customer ID / User ID")
@@ -77,8 +77,14 @@ def save_bank_login(account_id: uuid.UUID, body: SavedBankLogin, db: DB,
     if credentials.get("customer_id") != customer_id:
         credentials.pop("password", None)
     credentials.update(customer_id=customer_id, scope=profile.credential_scope, profile_key=profile.key)
-    credentials.pop("password", None)
+    if body.password is not None:
+        credentials["password"] = body.password.get_secret_value()
     account.browser_identifier_encrypted = encrypt_json(credentials, str(p.tenant_id))
+    account.browser_profile_key = profile.key
+    if body.password is not None:
+        from app.services.monitoring import settings_for, save_settings
+        monitoring = settings_for(db, account).model_copy(update={"bank_login_method": "password"})
+        save_settings(db, account, monitoring, p.user_id)
     audit(db, action="browser.credentials.save", tenant_id=p.tenant_id, actor_user_id=p.user_id,
           entity_type="bank_account", entity_id=account.id, meta={"profile_key": profile.key})
     return {"saved": True, "has_customer_id": True, "has_password": bool(credentials.get("password"))}
@@ -132,9 +138,16 @@ def browser_status(account_id: uuid.UUID, db: DB, p: Principal = require("accoun
     a = get_account(db, p.tenant_id, account_id)
     options = [x for x in profiles_for(db, p.tenant_id) if x.country == a.country_code]
     stored = decrypt_json(a.browser_identifier_encrypted, str(p.tenant_id)) if a.browser_identifier_encrypted else {}
+    catalog_setting = db.scalar(select(SystemSetting).where(SystemSetting.tenant_id == p.tenant_id,
+        SystemSetting.key == f"bank_login_config:{a.id}"))
     preferred_key = stored.get("profile_key") or a.browser_profile_key
+    if catalog_setting:
+        from app.integrations.banks.login_catalog import match_bank, find_portal
+        catalog_bank = match_bank(a.country_code, a.institution.name, a.institution.external_id)
+        catalog_portal = find_portal(catalog_bank, catalog_setting.value.get("portal_id")) if catalog_bank else None
+        preferred_key = catalog_portal["browser_profile_key"] if catalog_portal and catalog_portal["kind"] == "web" else None
     preferred = next((x for x in options if x.key == preferred_key), None)
-    if preferred is None:
+    if preferred is None and catalog_setting is None:
         name = a.institution.name.casefold().strip()
         preferred = next((x for x in options if name in [x.name.casefold(), *[s.casefold() for s in x.aliases]]), None)
     from app.models.automation import AutomationJob

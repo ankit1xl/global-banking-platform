@@ -32,3 +32,20 @@ it('groups duplicate bank names and shows existing accounts for the chosen bank 
   expect(await screen.findByText(/Savings.*1111/)).toBeVisible();expect(screen.getByText(/Business.*2222/)).toBeVisible();
   expect(screen.queryByLabelText('Bank name (as it appears on statements)')).not.toBeInTheDocument();
 });
+
+
+it('shows ID and password immediately after selecting a supported bank and clears password for QR',async()=>{
+  signIn();mockFetch({'/countries':[{code:'IN',name:'India',default_currency:'INR'}],'/institutions':{items:[{id:'b1',name:'HDFC Bank',supported_currencies:['INR'],country_code:'IN'}]},'/accounts':[], '/banks/browser-profiles':[{key:'hdfc_bank',name:'HDFC Bank',capabilities:{saved_login:false,password_storage:true}}],'/bank-connection-methods':[]});
+  renderWithProviders(<AddAccountModal open onClose={vi.fn()} initialCountry="IN"/>);
+  await screen.findByRole('option',{name:/HDFC Bank.*India/});
+  await userEvent.selectOptions(screen.getByLabelText(/^Bank name/),'b1');
+  expect(await screen.findByLabelText('Bank Customer ID / User ID')).toBeVisible();
+  const password=screen.getByLabelText('Bank password (optional)');
+  expect(password).toBeVisible();expect(password).toHaveAttribute('type','password');
+  expect(screen.getByText(/Bank login profile needs review/)).toBeVisible();
+  await userEvent.type(password,'SYNTHETIC-ONLY');
+  await userEvent.selectOptions(screen.getByLabelText('Bank login method'),'qr');
+  expect(screen.queryByLabelText('Bank password (optional)')).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('Bank login method'),'password');
+  expect(screen.getByLabelText('Bank password (optional)')).toHaveValue('');
+});

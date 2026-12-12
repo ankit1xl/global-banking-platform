@@ -46,9 +46,17 @@ http://127.0.0.1:8000/api/docs). All quality gates: `scripts\test.cmd`.
   original bank transaction values are immutable at the database level.
 - **Bank integration architecture** — common read-only adapter contract; providers: statement upload
   (any bank, verified), Demo Bank Simulator (demo), Plaid and GoCardless Bank Account Data (implemented
-  against public APIs, **unverified** until tested with your credentials), India Account Aggregator and
-  configurable bank website automation (**implemented against synthetic pages; real bank retrieval
-  unverified**). Visible browser sessions use reviewed profiles and direct user authentication.
+  against public APIs, **unverified** until tested with your credentials), **India Account Aggregator**
+  (RBI-regulated, Setu AA Gateway — consent → data-session → fetch; implemented, **unverified** until a
+  licensed AA/TSP contract and `SETU_AA_*` credentials are provided) and configurable bank website
+  automation (**implemented against synthetic pages; real bank retrieval unverified**). The Account
+  Aggregator path collects data with **no net-banking password and no OTP bypass** — the user approves each
+  consent in their own regulated AA app. Visible browser sessions use reviewed profiles and direct user
+  authentication.
+- **Automation-first connections** — adding an account records it; collection starts only once a
+  **connection method** (official API / Account Aggregator / permitted browser automation / manual upload)
+  is chosen and authorised. Availability, status and reason are reported honestly per bank; health is
+  `healthy` only after a verified live sync within 48h (manual-only = not applicable, never "healthy").
 - **Automation engine** — master on/off, pause/resume, daily or cron schedules per time zone, per-account
   switches, idempotent jobs, per-account advisory locks, exponential back-off, per-provider throttling,
   timeouts, stale-job recovery after crashes/DB restarts, manual-intervention queue for OTP/re-auth,

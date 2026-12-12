@@ -1,0 +1,380 @@
+{
+  "feature": "table-standard-format1",
+  "version": "1.8.2",
+  "marker": "featureos:table-standard-format1@1.8.2",
+  "files": [
+    "src/components/ui/DataTable.tsx",
+    "src/components/ui/Menu.tsx",
+    "src/components/ui/primitives.tsx",
+    "src/features/accounts/AdvancedAlerts.tsx",
+    "src/features/accounts/AutomationControls.tsx",
+    "src/features/accounts/MailActivity.tsx",
+    "src/features/analytics/FinancialWorkbench.tsx",
+    "src/features/automation/NamedSchedules.tsx",
+    "src/features/expenses/ExpenseBudgets.tsx",
+    "src/features/expenses/ExpenseReportView.tsx",
+    "src/features/expenses/ExpenseReports.tsx",
+    "src/features/expenses/ExpenseTransactions.tsx",
+    "src/features/finzola/MatchPanel.tsx",
+    "src/features/finzola/OutboundPanel.tsx",
+    "src/features/institutions/BankAccountsConnections.tsx",
+    "src/features/settings/SMTPSettings.tsx",
+    "src/features/settings/UserManagement.tsx",
+    "src/features/statements/StatementIntelligence.tsx",
+    "src/pages/AccountDetail.tsx",
+    "src/pages/Accounts.tsx",
+    "src/pages/AuditLogs.tsx",
+    "src/pages/Automation.tsx",
+    "src/pages/Balances.tsx",
+    "src/pages/Expenses.tsx",
+    "src/pages/Finzola.tsx",
+    "src/pages/Institutions.tsx",
+    "src/pages/Notifications.tsx",
+    "src/pages/Reconciliation.tsx",
+    "src/pages/ReconciliationDetail.tsx",
+    "src/pages/Reports.tsx",
+    "src/pages/StatementDetail.tsx",
+    "src/pages/Statements.tsx",
+    "src/pages/SuperAdmin.tsx",
+    "src/pages/Transactions.tsx",
+    "tests/data-table-standard.test.tsx"
+  ],
+  "implementedAt": "2026-12-12",
+  "notes": {
+    "project": "React 18 + Vite + TypeScript, Tailwind with CSS-variable tokens (brand/olive/accent/danger; class-based dark mode via .dark), FastAPI backend with flat query-param filtering/sorting/paging (no condition-tree endpoint), PostgreSQL via SQLAlchemy",
+    "hashedWith": "git hash-object",
+    "places": [
+      {
+        "place": "/accounts",
+        "file": "src/pages/Accounts.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/accounts/:id (sync history)",
+        "file": "src/pages/AccountDetail.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/accounts/:id (alert history)",
+        "file": "src/features/accounts/AdvancedAlerts.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/institutions",
+        "file": "src/pages/Institutions.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/institutions?tab=accounts",
+        "file": "src/features/institutions/BankAccountsConnections.tsx",
+        "status": "PARTIAL",
+        "missing": [
+          "client search / filters dialog (page keeps its own search, country, bank and status fields above the table)"
+        ]
+      },
+      {
+        "place": "/transactions",
+        "file": "src/pages/Transactions.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/transactions?tab=intelligence (analysed documents, extracted rows)",
+        "file": "src/features/statements/StatementIntelligence.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/statements",
+        "file": "src/pages/Statements.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/statements/:id (extracted transactions)",
+        "file": "src/pages/StatementDetail.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/reconciliation",
+        "file": "src/pages/Reconciliation.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/reconciliation/:id (bank rows, exceptions, matches)",
+        "file": "src/pages/ReconciliationDetail.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/balances (balance types, exchange rates)",
+        "file": "src/pages/Balances.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/automation (connections), /automation?tab=activity (jobs)",
+        "file": "src/pages/Automation.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/automation?tab=schedules (schedules, history)",
+        "file": "src/features/automation/NamedSchedules.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/notifications",
+        "file": "src/pages/Notifications.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/audit-logs",
+        "file": "src/pages/AuditLogs.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/audit-logs (balance email setup, email history)",
+        "file": "src/features/accounts/MailActivity.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/expenses (categories, recurring, unusual, coverage, comparison groups, largest, categories tab)",
+        "file": "src/pages/Expenses.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/expenses (month-on-month by currency)",
+        "file": "src/pages/Expenses.tsx",
+        "status": "SKIPPED",
+        "reason": "fixed shape: one summary row per currency, does not grow"
+      },
+      {
+        "place": "/expenses?tab=budgets",
+        "file": "src/features/expenses/ExpenseBudgets.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/expenses?tab=transactions",
+        "file": "src/features/expenses/ExpenseTransactions.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/expenses?tab=reports (reports, sharing history)",
+        "file": "src/features/expenses/ExpenseReports.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/expenses/reports/:id and /expenses/shared (largest expenses, source details)",
+        "file": "src/features/expenses/ExpenseReportView.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/expenses/reports/:id (budget vs actual, statement coverage)",
+        "file": "src/features/expenses/ExpenseReportView.tsx",
+        "status": "SKIPPED",
+        "reason": "fixed report summaries inside a shared/public report"
+      },
+      {
+        "place": "/reports",
+        "file": "src/pages/Reports.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/analytics (accounts)",
+        "file": "src/features/analytics/FinancialWorkbench.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/settings?tab=users (users, activity)",
+        "file": "src/features/settings/UserManagement.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/settings?tab=smtp (delivery history)",
+        "file": "src/features/settings/SMTPSettings.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/platform (tenants, tenant data sections, platform audit)",
+        "file": "src/pages/SuperAdmin.tsx",
+        "status": "PARTIAL",
+        "missing": [
+          "row actions stay as inline buttons (tests target them by name; several are conditional per row)",
+          "search/sort/filter/export act on the loaded server page only"
+        ]
+      },
+      {
+        "place": "/integrations/finzola (recent activity)",
+        "file": "src/pages/Finzola.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/integrations/finzola (saved mappings, expected payments)",
+        "file": "src/features/finzola/MatchPanel.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/integrations/finzola (delivery history)",
+        "file": "src/features/finzola/OutboundPanel.tsx",
+        "status": "FULL"
+      },
+      {
+        "place": "/integrations/finzola (destinations)",
+        "file": "src/features/finzola/OutboundPanel.tsx",
+        "status": "SKIPPED",
+        "reason": "card list with three inline controls per destination; not a record table"
+      },
+      {
+        "place": "/integrations/finzola (imported records)",
+        "file": "src/features/finzola/RecordTable.tsx",
+        "status": "SKIPPED",
+        "reason": "dynamic per-domain schema rendered as expandable record cards; server paging kept"
+      },
+      {
+        "place": "/ (dashboard widgets)",
+        "file": "src/pages/Dashboard.tsx",
+        "status": "SKIPPED",
+        "reason": "fixed-shape widgets (top 4 failed connections, balances by currency) and a checkbox picker, not record tables"
+      }
+    ],
+    "parts": [
+      {
+        "part": "toolbar (search box)",
+        "at": "src/components/ui/DataTable.tsx:427"
+      },
+      {
+        "part": "scope selector",
+        "at": "src/components/ui/DataTable.tsx:435"
+      },
+      {
+        "part": "filters dialog (drawer)",
+        "at": "src/components/ui/DataTable.tsx:453"
+      },
+      {
+        "part": "client filters sections per filterable column",
+        "at": "src/components/ui/DataTable.tsx:259"
+      },
+      {
+        "part": "export CSV",
+        "at": "src/components/ui/DataTable.tsx:205"
+      },
+      {
+        "part": "column manager",
+        "at": "src/components/ui/DataTable.tsx:452"
+      },
+      {
+        "part": "sort (server or client)",
+        "at": "src/components/ui/DataTable.tsx:174"
+      },
+      {
+        "part": "pin column",
+        "at": "src/components/ui/DataTable.tsx:299"
+      },
+      {
+        "part": "selection checkboxes",
+        "at": "src/components/ui/DataTable.tsx:309"
+      },
+      {
+        "part": "bulk actions bar",
+        "at": "src/components/ui/DataTable.tsx:226"
+      },
+      {
+        "part": "row actions ⋮ menu",
+        "at": "src/components/ui/DataTable.tsx:160"
+      },
+      {
+        "part": "records bar / pagination with page sizes",
+        "at": "src/components/ui/DataTable.tsx:468"
+      },
+      {
+        "part": "loading / empty / error / no-match states",
+        "at": "src/components/ui/DataTable.tsx:237"
+      },
+      {
+        "part": "mobile stacked cards",
+        "at": "src/components/ui/DataTable.tsx:369"
+      },
+      {
+        "part": "formula-safe CSV escaping",
+        "at": "src/components/ui/DataTable.tsx:138"
+      },
+      {
+        "part": "column sizing (one fill column, content-width others, wrap)",
+        "at": "src/components/ui/DataTable.tsx:307"
+      },
+      {
+        "part": "default hidden columns",
+        "at": "src/components/ui/DataTable.tsx:92"
+      }
+    ],
+    "skipped": [
+      {
+        "place": "/expenses (month-on-month by currency)",
+        "file": "src/pages/Expenses.tsx",
+        "reason": "fixed shape: one summary row per currency, does not grow"
+      },
+      {
+        "place": "/expenses/reports/:id (budget vs actual, statement coverage)",
+        "file": "src/features/expenses/ExpenseReportView.tsx",
+        "reason": "fixed report summaries inside a shared/public report"
+      },
+      {
+        "place": "/integrations/finzola (destinations)",
+        "file": "src/features/finzola/OutboundPanel.tsx",
+        "reason": "card list with three inline controls per destination; not a record table"
+      },
+      {
+        "place": "/integrations/finzola (imported records)",
+        "file": "src/features/finzola/RecordTable.tsx",
+        "reason": "dynamic per-domain schema rendered as expandable record cards; server paging kept"
+      },
+      {
+        "place": "/ (dashboard widgets)",
+        "file": "src/pages/Dashboard.tsx",
+        "reason": "fixed-shape widgets (top 4 failed connections, balances by currency) and a checkbox picker, not record tables"
+      }
+    ],
+    "deviations": [
+      "Server-side condition-tree filtering/sorting/paging endpoint not added: existing endpoints already filter/sort/page server-side with flat query parameters and API contracts were out of scope; client-side search/filter/sort/export is used for client-side lists only, and exports on server-paged tables cover the current page (or the existing TableExport backend export where one exists).",
+      "Export format: CSV (client) plus existing backend CSV/XLSX/ZIP exports where the resource supports them; no new export library added."
+    ],
+    "hashes": {
+      "src/components/ui/DataTable.tsx": "0db9643f0044988849c1d2390557d7ba9123f196",
+      "src/components/ui/Menu.tsx": "9c4e82270de56edc19d29e3c85410f5a4a67ff3c",
+      "src/components/ui/primitives.tsx": "876407963f6fe5293dd4bd17789a2d053518bcd2",
+      "src/features/accounts/AdvancedAlerts.tsx": "6eba15e1edad83a195f12449cd38c5b18bf770b8",
+      "src/features/accounts/AutomationControls.tsx": "b2f0e70c675993b1ed59f8103658ed5ec63bae59",
+      "src/features/accounts/MailActivity.tsx": "718156e79761edd7dd4239a1f22f66fdd30ac301",
+      "src/features/analytics/FinancialWorkbench.tsx": "983e7d3ae3747789758131a4fea1129b5c7ad714",
+      "src/features/automation/NamedSchedules.tsx": "053f8d84dc19a2e99e64baa9035119faf10e73be",
+      "src/features/expenses/ExpenseBudgets.tsx": "a10753e9f05924ff6ea95ef091c56c0ddd3af844",
+      "src/features/expenses/ExpenseReportView.tsx": "f451c5ee76d078e228fea7fb95f9fa15006c1843",
+      "src/features/expenses/ExpenseReports.tsx": "f12c7acd4d0ea0042de7e282adbd0831b1331e90",
+      "src/features/expenses/ExpenseTransactions.tsx": "0082c614134ccc582134da02caa54cbb0ece3b37",
+      "src/features/finzola/MatchPanel.tsx": "5c112dcf8666dba51281b875e7dcd4f1e8b0cb89",
+      "src/features/finzola/OutboundPanel.tsx": "b0d6a46eb8b684ecfd64ea8ea15a99080fcd494b",
+      "src/features/institutions/BankAccountsConnections.tsx": "5bd4d75e159fd1bfcc6b6533d562868f3e28d1a2",
+      "src/features/settings/SMTPSettings.tsx": "606e11513976c356664a77488ca89f84fe3c2ab9",
+      "src/features/settings/UserManagement.tsx": "3fa6f8423d91c9a651b58d3b8b7020f235cfcde7",
+      "src/features/statements/StatementIntelligence.tsx": "b0d64f0bc2371fdd44edb6d0ef5e3be79b12f290",
+      "src/pages/AccountDetail.tsx": "b7fcea88d5639d4e892685cf28a6f8e4b43cd6ec",
+      "src/pages/Accounts.tsx": "79dc6133da3c2e4627fef496367e56fc7c3a9fd7",
+      "src/pages/AuditLogs.tsx": "6706791e05ce7b40be905d6e3e1e361e68aeaf2b",
+      "src/pages/Automation.tsx": "6d353049d4440afb8a178befe83e87d8f7d71fd9",
+      "src/pages/Balances.tsx": "f2071473e2a6ed6840044b69bca47506278fd08a",
+      "src/pages/Expenses.tsx": "94d8ea03a257ac4dd63f9719e08a6068c59c0dec",
+      "src/pages/Finzola.tsx": "f83a7291d032a1a2dc943b1ea8db81cce69fcd97",
+      "src/pages/Institutions.tsx": "211fc5fbaeea4d142c2e03c41d8e5a734e4e142c",
+      "src/pages/Notifications.tsx": "57fcf95a8d3b25b75552320e8900f122b5b3ebf1",
+      "src/pages/Reconciliation.tsx": "75d71fc9e07c23d79ed0de018f465180e57dc583",
+      "src/pages/ReconciliationDetail.tsx": "8bc88117abb3363d77cc55bcf7b49aca65a47a38",
+      "src/pages/Reports.tsx": "c62cc27ced27422c90ecc259ecfe12e8ee27b5d8",
+      "src/pages/StatementDetail.tsx": "eef693fa4e924470d4a14af42b6b404ff1c98fa5",
+      "src/pages/Statements.tsx": "e85bec700106e15d884052e102020264db666928",
+      "src/pages/SuperAdmin.tsx": "d35773e5356394dfb2c8ae3d80be20b22bd8ff70",
+      "src/pages/Transactions.tsx": "d36b0302ead26dfa332bd29eecfb8e7ee9869027",
+      "tests/data-table-standard.test.tsx": "e224e524539cf70ade3b8c3946203c4c935d9824"
+    },
+    "revisions": [
+      {
+        "date": "2026-12-12",
+        "summary": "Layout pass: one fill column (width 100%/max-width 0, truncating), every other column content-width + nowrap, optional wrap columns, sentence-case 12px headers, 40-60px rows, pinned-column shadow only while scrolled, defaultHidden prop; Banks/Accounts/accounts-tab inline action links moved into the row menu; Statements, Transactions, accounts tab hide secondary columns by default."
+      }
+    ]
+  }
+}

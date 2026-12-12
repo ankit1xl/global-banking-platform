@@ -325,3 +325,7 @@ from app.notifications.account_email import send as send_account_email  # noqa: 
 HANDLERS["account_email"] = send_account_email
 from app.services.intelligence import run as analyse_statement  # noqa: E402
 HANDLERS["analyse_statement"] = analyse_statement
+
+from app.services.expense_budgets import check_job as expense_budget_check, email_job as expense_budget_email
+from app.services.expense_reports import email_job as expense_report_email
+HANDLERS.update(expense_budget_check=expense_budget_check,expense_budget_email=expense_budget_email,expense_report_email=expense_report_email)

@@ -1,6 +1,46 @@
 # Implementation status
 
-_Last updated: 10 Dec 2026. Earlier verification figures below describe the original implementation._
+_Last updated: 12 Dec 2026. Earlier verification figures below describe the original implementation._
+
+## Automation-first connections (12 Dec 2026)
+
+Adding an account now records it; collection starts only after a **connection method** is chosen and
+authorised. Four methods are modelled honestly per bank (`backend/app/integrations/methods.py`):
+**official bank API**, **Account Aggregator (India, RBI-regulated)**, **permitted browser automation**, and
+**manual upload** (always available). Each method reports real availability, status and reason — nothing is
+faked as available when it is not.
+
+- **India Account Aggregator adapter implemented** (`backend/app/integrations/providers/india_aa.py`,
+  code `india_account_aggregator`) against the Setu AA Gateway consent → data-session → fetch flow. The
+  user shares **only a mobile number**; consent is approved by the user in their own AA app. **No
+  net-banking password is collected and no OTP/MFA is bypassed.** Current balance and signed
+  credit/debit transactions are read through the regulated flow; a pending data session defers the job
+  (`DataNotReady`) without consuming a retry. Status: **implemented, unverified** — needs a licensed
+  AA/TSP (Setu) sandbox contract and `SETU_AA_*` credentials to run live.
+- Health is now honest: an account/connection is `healthy` only after a verified live sync within 48h;
+  otherwise degraded/failing/unknown/`not_applicable` (manual-only accounts are `not_applicable`, never
+  "healthy"). Migration `b7c8d9e0f1a2` adds the per-account automation columns, `connection_method` /
+  `environment`, balance `verification_status`, the single-active-collect-job partial unique index, and a
+  **data fix** resetting any unverified `healthy` rows.
+- The scheduler only collects accounts whose method is an authorised **remote** method; manual-upload
+  accounts are never auto-collected. Per-account cron is supported.
+- **HDFC today:** official API = *awaiting bank approval*; browser automation = *not permitted* (no written
+  permission on retail NetBanking); the live path is **Account Aggregator**. The existing HDFC account
+  (bhushan sakhare, ••••0127, Savings, India, INR) is preserved and sits on manual upload until an AA
+  consent is completed. The platform does **not** auto-fill a customer ID/password or drive the HDFC login
+  page — that would require storing the primary banking password and bypassing security controls, which is
+  refused by design.
+
+New endpoints: `POST /accounts/{id}/automation/action`, `POST /accounts/{id}/sync`,
+`GET /accounts/{id}/sync-history`, `GET /accounts/{id}/connection-methods`,
+`POST /accounts/{id}/connection-method`, `POST /accounts/{id}/authorize`,
+`POST /accounts/{id}/authorize/verify`, `GET /banks/connection-methods`, `POST /webhooks/aa/setu`
+(disabled unless `SETU_AA_WEBHOOK_TOKEN` is set).
+
+Verification of this update: backend `pytest` → **85 passed** (includes 18 new automation-first tests using
+an in-process Setu fake — no real credentials or network). Frontend `vitest` → **32 passed**; `tsc`
+(strict), ESLint and `vite build` all clean. Migration `b7c8d9e0f1a2` applied to `gbp` (backup taken first)
+and upgrade/downgrade verified on `gbp_test`.
 
 ## Simplified setup and real-data-only operation
 
@@ -138,7 +178,7 @@ Windows 10 Pro · Python 3.12.4 · Node 24.14.0 · npm 11.9.0 · Git 2.52 · Pos
 | Item | What is needed |
 |---|---|
 | Real bank connectivity | Plaid / GoCardless credentials and the verification checklist in BANK_INTEGRATIONS.md. Until then these are **implemented_unverified**. |
-| India Account Aggregator | Contract with a licensed AA / TSP; adapter to be written against their API. |
+| India Account Aggregator | Adapter **implemented** (`india_aa.py`, Setu AA Gateway). Needs a licensed AA/TSP (Setu) sandbox/production contract and `SETU_AA_*` credentials to run live; **implemented_unverified** until then. |
 | Bank-portal automation | A bank that explicitly permits it, plus verified selectors; framework is ready. |
 | OCR for scanned PDFs | Optional: install Tesseract + `pytesseract`, add an OCR parser with confidence scoring; scanned files are currently routed to *Needs OCR*/manual review. |
 | Desktop installer | Install Rust (MSVC) + VS Build Tools, generate icons (`npx tauri icon`), `npm run build` in `desktop/`. Optionally bundle the backend into resources. |

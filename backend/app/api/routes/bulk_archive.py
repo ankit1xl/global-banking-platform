@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, TenantUser
 from app.api.routes.exports import Filters, selection_query
 from app.audit.service import record as audit
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
@@ -51,7 +51,7 @@ def records(db,p,resource,body,lock=False):
 
 
 @router.post('/{resource}/archive-preview')
-def preview(resource: Resource,body: Selection,db: DB,p: CurrentUser):
+def preview(resource: Resource,body: Selection,db: DB,p: TenantUser):
     rows=records(db,p,resource,body)
     blocked=[r for r in rows if resource=='jobs' and body.action=='archive' and r.status=='running']
     allowed=[r for r in rows if r not in blocked]
@@ -60,7 +60,7 @@ def preview(resource: Resource,body: Selection,db: DB,p: CurrentUser):
 
 
 @router.post('/{resource}/archive')
-def archive(resource: Resource,body: Selection,db: DB,p: CurrentUser):
+def archive(resource: Resource,body: Selection,db: DB,p: TenantUser):
     if not body.ids:
         raise ValidationFailed('Preview the selection and confirm explicit record IDs first')
     rows=records(db,p,resource,body,lock=True)

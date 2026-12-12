@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { KeyRound, RotateCcw, XCircle } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, Field, Input, StatusBadge } from '@/components/ui/primitives';
 import { Modal } from '@/components/ui/Modal';
 import { KeyValue, Notice } from '@/components/ui/layout';
@@ -13,7 +13,8 @@ import { useAuth } from '@/stores/auth';
 import { dateTime, titleCase } from '@/utils/format';
 import { JOB_LABELS } from '@/utils/status';
 
-const LEVEL = { info: 'text-muted', warning: 'text-amber-600 dark:text-amber-400', error: 'text-red-600 dark:text-red-400' } as Record<string, string>;
+const LEVEL = { info: 'text-muted', warning: 'text-amber-600 dark:text-amber-400', error: 'text-danger-600 dark:text-red-400' } as Record<string, string>;
+const Section = ({ title, children }: { title: string; children: ReactNode }) => <section><p className="eyebrow mb-2">{title}</p>{children}</section>;
 
 export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClose: () => void }) {
   const can = useAuth((s) => s.can);
@@ -41,7 +42,7 @@ export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClo
       {!j ? <TableSkeleton rows={4} /> : (
         <div className="space-y-5">
           {j.status === 'awaiting_user' && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/30 p-4">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/30 p-4">
               <p className="text-sm font-semibold text-amber-900 dark:text-amber-100">Your action is required: {j.requires_user_action?.toUpperCase()}</p>
               <p className="mt-1 text-[13px] text-amber-900/80 dark:text-amber-100/80">{j.error_message}</p>
               <p className="mt-1 text-[12px] text-amber-900/70 dark:text-amber-100/70">MFA, OTP and CAPTCHA steps are never bypassed. The passcode is handed to the worker in memory and never stored or logged.</p>
@@ -60,16 +61,16 @@ export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClo
               )}
             </div>
           )}
-          <KeyValue cols={4} items={[
+          <div className="rounded-lg border border-line bg-surface-2/50 p-4"><KeyValue cols={4} items={[
             { label: 'Status', value: <StatusBadge status={j.status} /> }, { label: 'Attempts', value: `${j.attempts} / ${j.max_attempts}` },
             { label: 'Started', value: dateTime(j.started_at) }, { label: 'Finished', value: dateTime(j.finished_at) },
             { label: 'Next attempt', value: j.status === 'retry_scheduled' ? dateTime(j.run_after) : '—' },
             { label: 'Duration', value: j.duration_seconds !== null ? `${j.duration_seconds.toFixed(1)} s` : '—' },
             { label: 'Progress', value: `${j.progress}%${j.progress_message ? ` · ${j.progress_message}` : ''}` },
-            { label: 'Error code', value: j.error_code ?? '—' },
-          ]} />
+            { label: 'Error code', value: j.error_code ? <code className="font-mono text-[12px]">{j.error_code}</code> : '—' },
+          ]} /></div>
           {j.error_message && j.status !== 'awaiting_user' && <Notice tone={j.status === 'failed' ? 'danger' : 'warning'} title="Error details">{j.error_message}</Notice>}
-          {j.account_id&&<div className="flex flex-wrap gap-3 text-sm"><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#bank-check`}>Account screenshot &amp; balance</Link><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#smtp`}>SMTP settings &amp; recipients</Link><Link className="link" onClick={onClose} to="/audit-logs#mail-activity">Email delivery status</Link></div>}
+          {j.account_id&&<div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]"><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#bank-check`}>Account screenshot &amp; balance</Link><Link className="link" onClick={onClose} to={`/accounts/${j.account_id}#smtp`}>SMTP settings &amp; recipients</Link><Link className="link" onClick={onClose} to="/audit-logs#mail-activity">Email delivery status</Link></div>}
           {j.account_id && <Notice title="Saved statements">
             <p>Downloaded statement files are saved in this application's Statements section under this bank account. Open a file and choose Download original to save a copy on your computer.</p>
             <div className="mt-2 flex flex-wrap gap-3"><Link className="link" onClick={onClose} to={`/statements?account_id=${j.account_id}`}>View saved statements for this account</Link>
@@ -77,20 +78,20 @@ export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClo
             {statementIds.length === 0 && <p className="mt-2 text-muted">This job has no statement file linked yet. A bank screenshot is separate from a downloaded statement; use Account screenshot &amp; balance above to see it.</p>}
           </Notice>}
           {Object.keys(j.result ?? {}).length > 0 && (
-            <div><p className="label">Result</p>
+            <Section title="Result">
               <div className="flex flex-wrap gap-2">{Object.entries(j.result).map(([k, v]) => (
-                <span key={k} className="rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-[12px]"><span className="text-muted">{titleCase(k)}:</span> <span className="num text-ink">{String(v)}</span></span>
-              ))}</div></div>
+                <span key={k} className="rounded-md border border-line bg-surface-2 px-2.5 py-1 text-[12px]"><span className="text-muted">{titleCase(k)}:</span> <span className="num text-ink font-medium">{String(v)}</span></span>
+              ))}</div></Section>
           )}
           {j.children.length > 0 && (
-            <div><p className="label">Pipeline jobs</p>
-              <ul className="divide-y divide-line rounded-xl border border-line">{j.children.map((c) => (
-                <li key={c.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                  <span className="text-ink">{JOB_LABELS[c.job_type] ?? c.job_type}</span><StatusBadge status={c.status} /></li>))}</ul></div>
+            <Section title="Pipeline jobs">
+              <ul className="divide-y divide-line rounded-lg border border-line overflow-hidden">{j.children.map((c) => (
+                <li key={c.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm bg-surface">
+                  <span className="text-ink">{JOB_LABELS[c.job_type] ?? c.job_type}</span><StatusBadge status={c.status} /></li>))}</ul></Section>
           )}
-          <div>
-            <p className="label">Execution log</p>
-            <ol className="max-h-72 overflow-y-auto rounded-xl border border-line bg-surface-2/60 p-3 font-mono text-[12px] space-y-1.5">
+          <Section title="Execution log">
+            {j.logs.length === 0 && <p className="text-[13px] text-muted">No log lines recorded yet.</p>}
+            <ol className="max-h-72 overflow-y-auto rounded-lg border border-line bg-surface-2/60 p-3 font-mono text-[12px] space-y-1.5">
               {j.logs.map((l) => (
                 <li key={l.id} className="flex gap-3">
                   <span className="shrink-0 text-muted/80">{new Date(l.ts).toLocaleTimeString('en-GB')}</span>
@@ -99,7 +100,7 @@ export function JobDetailModal({ jobId, onClose }: { jobId: string | null; onClo
                 </li>
               ))}
             </ol>
-          </div>
+          </Section>
         </div>
       )}
     </Modal>

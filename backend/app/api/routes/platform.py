@@ -287,6 +287,30 @@ def user_action(tenant_id: uuid.UUID, user_id: uuid.UUID, action: Literal["logou
     return {"status": "done" if action == "logout" else "queued"}
 
 
+@router.delete("/tenants/{tenant_id}/users/{user_id}", status_code=204)
+def delete_user(tenant_id: uuid.UUID, user_id: uuid.UUID, db: DB, p: CurrentUser):
+    """Remove a user from a workspace. Soft delete: audit history and authored records keep their reference."""
+    tenant(db, tenant_id, True)
+    u = db.scalar(select(User).where(User.id == user_id, User.tenant_id == tenant_id, User.deleted_at.is_(None)).with_for_update(of=User))
+    if u is None:
+        raise NotFound("User not found in this workspace")
+    if u.is_platform_admin:
+        raise Forbidden("Platform administrators cannot be removed from the platform workspace")
+    if u.role.code == "owner" and u.is_active and not db.scalar(select(func.count()).select_from(User).where(
+            User.tenant_id == tenant_id, User.id != u.id, User.deleted_at.is_(None), User.is_active.is_(True),
+            User.role_id == u.role_id)):
+        raise Conflict("Appoint another active owner before removing the last one")
+    before = {"email": u.email, "role": u.role.code, "is_active": u.is_active, "full_name": u.full_name}
+    u.deleted_at = datetime.now(UTC)
+    u.is_active = False
+    u.preferences = {**(u.preferences or {}), "invited": False}
+    db.execute(update(UserSession).where(UserSession.user_id == u.id, UserSession.revoked_at.is_(None))
+               .values(revoked_at=datetime.now(UTC), revoke_reason="platform_user_delete"))
+    db.flush()
+    log(db, p, "user.delete", tenant_id, u.id, before)
+    return None
+
+
 @router.get("/plans")
 def plans(db: DB):
     return [plan_json(x) for x in db.scalars(select(SaasPlan).order_by(SaasPlan.price, SaasPlan.name))]

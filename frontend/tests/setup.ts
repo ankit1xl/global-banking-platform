@@ -21,3 +21,14 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+// jsdom has no IntersectionObserver; framer-motion's whileInView needs one. Report everything as visible.
+class IO {
+  constructor(private cb: IntersectionObserverCallback) {}
+  observe(target: Element) { this.cb([{ isIntersecting: true, target, intersectionRatio: 1 } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+  unobserve() {}
+  disconnect() {}
+  takeRecords() { return []; }
+  root = null; rootMargin = ''; thresholds = [];
+}
+(globalThis as unknown as { IntersectionObserver: typeof IO }).IntersectionObserver = IO;

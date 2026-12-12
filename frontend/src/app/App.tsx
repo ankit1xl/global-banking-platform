@@ -8,6 +8,7 @@ import { PlatformLayout } from '@/layouts/PlatformLayout';
 import { authApi } from '@/services/api';
 import { ApiError, refreshSession } from '@/services/http';
 import { useAuth } from '@/stores/auth';
+import { PAGE_PERMISSIONS } from '@/app/routes';
 
 const Login = lazy(() => import('@/pages/Login'));
 const Register = lazy(() => import('@/pages/AccountAccess').then((m) => ({ default: m.Register })));
@@ -18,6 +19,9 @@ const Profile = lazy(() => import('@/pages/Profile'));
 const SuperAdmin = lazy(() => import('@/pages/SuperAdmin'));
 const AcceptInvitation = lazy(() => import('@/pages/AcceptInvitation'));
 const Setup = lazy(() => import('@/pages/Setup'));
+const Expenses = lazy(() => import('@/pages/Expenses'));
+const SharedExpenseReport = lazy(() => import('@/features/expenses/ExpenseReports').then(m=>({default:m.SharedExpenseReport})));
+const ExpenseReportPage = lazy(() => import('@/features/expenses/ExpenseReports').then(m=>({default:m.ExpenseReportPage})));
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Accounts = lazy(() => import('@/pages/Accounts'));
 const AccountDetail = lazy(() => import('@/pages/AccountDetail'));
@@ -36,6 +40,7 @@ const AuditLogs = lazy(() => import('@/pages/AuditLogs'));
 const SettingsPage = lazy(() => import('@/pages/Settings'));
 const Finzola = lazy(() => import('@/pages/Finzola'));
 const NotFound = lazy(() => import('@/pages/NotFound'));
+const Forbidden = lazy(() => import('@/pages/Forbidden'));
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -78,9 +83,20 @@ function Protected({ children }: { children: ReactNode }) {
   const status = useAuth((s) => s.status);
   const location = useLocation();
   if (status === 'unknown') return <FullScreenLoader />;
-  if (status !== 'authenticated') return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (status !== 'authenticated') return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   return <>{children}</>;
 }
+
+/** Route-level permission check. The sidebar already hides pages; this stops direct URL access too. */
+function Guard({ path, children }: { path: string; children: ReactNode }) {
+  const can = useAuth((s) => s.can);
+  const perm = PAGE_PERMISSIONS[path];
+  if (perm && !can(perm)) return <Forbidden permission={perm} />;
+  return <>{children}</>;
+}
+
+const page = (path: string, element: ReactNode) => <Route path={path === '/' ? undefined : path.replace(/^\//, '')} index={path === '/' || undefined}
+  element={<Guard path={path}>{element}</Guard>} />;
 
 function Routed() {
   const { status, setupRequired } = useBootstrap();
@@ -94,6 +110,8 @@ function Routed() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/accept-invitation" element={<AcceptInvitation />} />
+        {/* Public: shareable expense report links open without a login; the token controls access. */}
+        <Route path="/expenses/shared" element={<SharedExpenseReport />} />
         <Route path="/setup" element={setupRequired ? <Setup /> : <Navigate to="/login" replace />} />
         <Route path="/login" element={setupRequired ? <Navigate to="/setup" replace />
           : status === 'authenticated' ? <Navigate to={platformAdmin ? '/super-admin' : '/'} replace /> : <Login />} />
@@ -102,24 +120,27 @@ function Routed() {
           <Route path="super-admin/profile" element={<Profile />} />
         </Route>
         <Route element={setupRequired ? <Navigate to="/setup" replace /> : <Protected>{platformAdmin ? <Navigate to="/super-admin" replace /> : <AppLayout />}</Protected>}>
-          <Route index element={<Dashboard />} />
+          {page('/', <Dashboard />)}
           <Route path="profile" element={<Profile />} />
-          <Route path="accounts" element={<Accounts />} />
-          <Route path="accounts/:id" element={<AccountDetail />} />
-          <Route path="institutions" element={<Institutions />} />
-          <Route path="automation" element={<Automation />} />
-          <Route path="statements" element={<Statements />} />
-          <Route path="statements/:id" element={<StatementDetail />} />
-          <Route path="transactions" element={<Transactions />} />
-          <Route path="balances" element={<Balances />} />
-          <Route path="reconciliation" element={<Reconciliation />} />
-          <Route path="reconciliation/:id" element={<ReconciliationDetail />} />
-          <Route path="integrations/finzola" element={<Finzola />} />
-          <Route path="analytics" element={<Analytics />} />
-          <Route path="reports" element={<Reports />} />
-          <Route path="notifications" element={<Notifications />} />
-          <Route path="audit-logs" element={<AuditLogs />} />
-          <Route path="settings" element={<SettingsPage />} />
+          {page('/accounts', <Accounts />)}
+          {page('/accounts/:id', <AccountDetail />)}
+          {page('/institutions', <Institutions />)}
+          {page('/automation', <Automation />)}
+          {page('/statements', <Statements />)}
+          {page('/statements/:id', <StatementDetail />)}
+          {page('/expenses', <Expenses />)}
+          {page('/expenses/reports', <Expenses />)}
+          {page('/expenses/reports/:id', <ExpenseReportPage />)}
+          {page('/transactions', <Transactions />)}
+          {page('/balances', <Balances />)}
+          {page('/reconciliation', <Reconciliation />)}
+          {page('/reconciliation/:id', <ReconciliationDetail />)}
+          {page('/integrations/finzola', <Finzola />)}
+          {page('/analytics', <Analytics />)}
+          {page('/reports', <Reports />)}
+          {page('/notifications', <Notifications />)}
+          {page('/audit-logs', <AuditLogs />)}
+          {page('/settings', <SettingsPage />)}
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

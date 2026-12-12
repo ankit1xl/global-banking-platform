@@ -74,7 +74,8 @@ def get_principal(request: Request, db: DB) -> Principal:
     account_ids = (user.preferences or {}).get("account_ids")
     if account_ids is not None:
         # Administrative access is organisation-wide. A restricted user cannot use global management APIs.
-        perms -= {"settings:manage", "users:manage", "connections:manage", "audit:read"}
+        from app.core.permissions import ORG_WIDE_ONLY
+        perms -= ORG_WIDE_ONLY
         db.info["account_access"] = [uuid.UUID(a) for a in account_ids]
         db.info["access_user_id"] = user.id
     return Principal(user=user, tenant_id=user.tenant_id, session_id=session.id, role=user.role.code,
@@ -85,18 +86,32 @@ def get_principal(request: Request, db: DB) -> Principal:
 CurrentUser = Annotated[Principal, Depends(get_principal)]
 
 
+def _tenant_principal(principal: Principal, db: Session) -> Principal:
+    """A workspace member acting inside their own organisation (never a platform administrator)."""
+    if principal.user.is_platform_admin:
+        raise Forbidden("Use the platform management panel to manage organisations and tenant data", code="platform_admin_scope")
+    from app.services.tenancy import ensure_access
+    ensure_access(db, principal.tenant_id)
+    return principal
+
+
 def require(*perms: str):
     def _dep(principal: CurrentUser, db: DB) -> Principal:
-        if principal.user.is_platform_admin:
-            raise Forbidden("Use the platform management panel to manage organisations and tenant data", code="platform_admin_scope")
-        from app.services.tenancy import ensure_access
-        ensure_access(db, principal.tenant_id)
+        _tenant_principal(principal, db)
         missing = [p for p in perms if not principal.has(p)]
         if missing:
             raise Forbidden("You do not have permission to perform this action", details={"missing": missing})
         return principal
 
     return Depends(_dep)
+
+
+def tenant_user(principal: CurrentUser, db: DB) -> Principal:
+    return _tenant_principal(principal, db)
+
+
+# Routes that check permissions themselves (per resource) still need the tenant guard: use this instead of CurrentUser.
+TenantUser = Annotated[Principal, Depends(tenant_user)]
 
 
 def platform_admin(principal: CurrentUser, db: DB) -> Principal:

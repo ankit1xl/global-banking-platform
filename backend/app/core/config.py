@@ -13,6 +13,18 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_DIR = BACKEND_DIR.parent
 
 
+def _is_local_host(hostname: str) -> bool:
+    """Plain HTTP is acceptable for loopback and private-network (LAN) addresses in development.
+    Production still requires HTTPS (enforced separately by the is_production check)."""
+    import ipaddress
+    if hostname in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_private
+    except ValueError:
+        return False
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=(str(PROJECT_DIR / ".env"), str(BACKEND_DIR / ".env")),
@@ -61,8 +73,8 @@ class Settings(BaseSettings):
         parsed = urlsplit(value)
         if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
                 or parsed.path not in ("", "/") or parsed.scheme not in ("http", "https")
-                or (parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"))):
-            raise ValueError("PUBLIC_APP_URL must be an HTTPS origin (HTTP is allowed only on localhost)")
+                or (parsed.scheme == "http" and not _is_local_host(parsed.hostname))):
+            raise ValueError("PUBLIC_APP_URL must be an HTTPS origin (HTTP is allowed only on localhost or a private-network address)")
         return value.rstrip("/")
 
     # Storage

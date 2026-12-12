@@ -7,7 +7,7 @@ export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; ti
   action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center text-center py-12 px-6">
-      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
+      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
         {icon ?? <Inbox className="h-6 w-6" />}
       </div>
       <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
@@ -22,7 +22,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   const code = error instanceof ApiError ? error.code : undefined;
   return (
     <div role="alert" className="flex flex-col items-center text-center py-10 px-6">
-      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300">
+      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-danger-50 text-danger-600 dark:bg-danger-700/20 dark:text-red-300">
         <AlertOctagon className="h-5 w-5" />
       </div>
       <h3 className="text-sm font-semibold text-ink">Unable to load</h3>

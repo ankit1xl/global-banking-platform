@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.database.base import Base, TenantScoped, Timestamps, UUIDPk
 
 NOTIFICATION_TYPES = (
-    "sync_success", "connection_failed", "auth_required", "statement_missing", "low_balance",
+    "expense_budget", "sync_success", "connection_failed", "auth_required", "statement_missing", "low_balance",
     "reconciliation_mismatch", "duplicate_transaction", "job_failed", "report_ready",
 )
 

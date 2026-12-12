@@ -23,9 +23,9 @@ export function EvidenceImage({ path, title, version = '', viewLabel = 'View ful
   }, [path, version]);
   return <div className="space-y-3">
     {error ? <Notice tone="warning">Saved image could not load. Refresh the page or run a new bank check.</Notice>
-      : image ? <button type="button" className="block w-full rounded-xl border border-line bg-surface-2 p-2 text-left" onClick={() => setOpen(true)} aria-label={`Enlarge ${title}`}>
-        <img src={image} onError={() => setError(true)} alt={title} className="max-h-64 w-full rounded-lg object-contain" />
-      </button> : <p role="status" className="text-sm text-muted">Loading saved screenshot...</p>}
+      : image ? <button type="button" className="group block w-full rounded-xl border border-line bg-surface-2 p-2 text-left transition-colors hover:border-brand-300 focus-visible:border-brand-400" onClick={() => setOpen(true)} aria-label={`Enlarge ${title}`}>
+        <img src={image} onError={() => setError(true)} alt={title} className="max-h-64 w-full rounded-lg object-contain transition-transform group-hover:scale-[1.01]" />
+      </button> : <div role="status" className="flex h-40 items-center justify-center rounded-xl border border-dashed border-line text-sm text-muted">Loading saved screenshot...</div>}
     <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="outline" disabled={!image} onClick={() => setOpen(true)}>{viewLabel}</Button>
       <Button size="sm" variant="outline" loading={save.isPending} onClick={() => save.mutate(undefined)}>Download screenshot</Button>

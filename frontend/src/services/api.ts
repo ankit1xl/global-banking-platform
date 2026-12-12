@@ -13,7 +13,7 @@ export interface BrowserProfile {
   permission: 'unverified' | 'permitted' | 'not_permitted'; reviewed: boolean; limitations: string[];
   credential_storage_notice?: string | null; credential_storage_reference?: string | null;
   capabilities: { browser_login: string; official_login: boolean; automatic_statement_retrieval: boolean;
-    scheduled_automation: string; live_balance: boolean; customer_id_autofill?: boolean; saved_login?: boolean };
+    scheduled_automation: string; live_balance: boolean; customer_id_autofill?: boolean; saved_login?: boolean; password_storage?: boolean };
 }
 export interface BrowserStatus {
   enabled: boolean; profile_key: string | null; has_customer_id: boolean; has_password?: boolean; profiles: BrowserProfile[];
@@ -27,7 +27,7 @@ export const browserBankingApi = {
   profiles: (q: Q = {}) => request<BrowserProfile[]>('/banks/browser-profiles', { query: q }),
   saveProfile: (key: string, body: unknown) => request<BrowserProfile>(`/banks/browser-profiles/${key}`, { method: 'PUT', body }),
   status: (id: string) => request<BrowserStatus>(`/accounts/${id}/browser`),
-  saveLogin: (id: string, body: { profile_key: string; customer_id: string; password?: string }) =>
+  saveLogin: (id: string, body: { profile_key: string; customer_id: string; password?: string; save_password?: boolean }) =>
     request<{ saved: boolean; has_customer_id: boolean; has_password: boolean }>(`/accounts/${id}/browser/credentials`, { method: 'PUT', body }),
   forgetLogin: (id: string) => request<{ saved: boolean }>(`/accounts/${id}/browser/credentials`, { method: 'DELETE' }),
   start: (id: string, body: { profile_key: string; customer_id?: string; login_only: boolean; date_from?: string; date_to?: string; authenticate?: boolean; qr_login?: boolean }) =>
@@ -51,9 +51,13 @@ export const authApi = {
     request<void>('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
 };
 
+export interface RoleInfo { code: string; name: string; description: string; is_system: boolean; permissions: string[] }
+export interface PermissionInfo { code: string; description: string; module: string; module_name: string; action: string; action_name: string }
+
 export const usersApi = {
   list: () => request<User[]>('/users'),
-  roles: () => request<{ code: string; name: string; permissions: string[] }[]>('/users/roles'),
+  roles: () => request<RoleInfo[]>('/users/roles'),
+  permissions: () => request<PermissionInfo[]>('/users/permissions'),
   create: (b: { email: string; full_name: string; role: string; password: string }) =>
     request<User>('/users', { method: 'POST', body: b }),
   update: (id: string, b: { full_name?: string; role?: string; is_active?: boolean }) =>

@@ -27,6 +27,28 @@ def check_grant(db, p, role, permissions=None):
         raise Forbidden("You cannot grant permissions beyond your own access")
 
 
+def effective_permissions(u: User) -> set[str]:
+    perms = {x.code for x in u.role.permissions}
+    configured = (u.preferences or {}).get("permissions")
+    return perms & set(configured) if configured is not None else perms
+
+
+def check_can_manage(p, u: User) -> None:
+    """Nobody manages a user who holds more access than they do (that would be a way to take that access over)."""
+    if u.id == p.user_id:
+        return
+    if u.role.code == "owner" and p.role != "owner":
+        raise Forbidden("Only an owner can manage another owner")
+    if not effective_permissions(u) <= p.permissions:
+        raise Forbidden("You cannot manage a user who has more access than you")
+
+
+@router.get("/permissions")
+def permission_catalogue(p: Principal = require()) -> list[dict]:
+    from app.core.permissions import catalogue
+    return catalogue()
+
+
 class InviteInput(BaseModel):
     full_name: str = Field(min_length=2, max_length=200)
     email: EmailStr
@@ -95,8 +117,7 @@ def resend(user_id: uuid.UUID, request: Request, db: DB, p: Principal = require(
         raise NotFound("User not found")
     if not (user.preferences or {}).get("invited"):
         raise ValidationFailed("This user has already accepted their invitation")
-    if user.role.code == "owner" and p.role != "owner":
-        raise Forbidden("Only an owner can resend an owner invitation")
+    check_can_manage(p, user)
     invite(db, user, p.user_id, str(request.base_url).rstrip("/"))
     audit(db, action="user.invitation.resend", tenant_id=p.tenant_id, actor_user_id=p.user_id, entity_type="user", entity_id=user.id)
     return {"status": "queued"}
@@ -111,8 +132,13 @@ def list_users(db: DB, p: Principal = require("users:manage")) -> list[dict]:
 
 @router.get("/roles")
 def roles(db: DB, p: Principal = require("settings:read")) -> list[dict]:
-    rs = db.scalars(select(Role).where(Role.tenant_id.is_(None)).order_by(Role.code)).all()
-    return [{"code": r.code, "name": r.name, "permissions": sorted(x.code for x in r.permissions)} for r in rs]
+    from app.core.permissions import SYSTEM_ROLES
+    order = list(SYSTEM_ROLES)
+    rs = db.scalars(select(Role).where(Role.tenant_id.is_(None))).all()
+    rs.sort(key=lambda r: order.index(r.code) if r.code in order else len(order))
+    return [{"code": r.code, "name": r.name, "is_system": r.is_system,
+             "description": SYSTEM_ROLES.get(r.code, {}).get("description", ""),
+             "permissions": sorted(x.code for x in r.permissions)} for r in rs]
 
 
 @router.post("", status_code=201)
@@ -147,11 +173,11 @@ def update_user(user_id: uuid.UUID, body: UserUpdate, db: DB, p: Principal = req
     before = {"role": u.role.code, "is_active": u.is_active, "full_name": u.full_name}
     if u.is_platform_admin:
         raise Forbidden("Platform administrator accounts must be managed separately")
+    # Every change to another user (email, activation, scope, role) is gated on the target's current access.
+    check_can_manage(p, u)
     if body.is_active is True and not u.is_active and not (u.preferences or {}).get("invited"):
         from app.services.tenancy import capacity
         capacity(db, p.tenant_id, "users")
-    if u.role.code == "owner" and p.role != "owner":
-        raise Forbidden("Only an owner can edit another owner")
     if body.role or "permissions" in body.model_fields_set:
         check_grant(db, p, body.role or u.role.code, body.permissions)
     if body.email is not None and body.email.lower() != u.email:
@@ -173,6 +199,9 @@ def update_user(user_id: uuid.UUID, body: UserUpdate, db: DB, p: Principal = req
     if "account_ids" in body.model_fields_set or "permissions" in body.model_fields_set:
         if u.id == p.user_id:
             raise ValidationFailed("You cannot change your own access configuration")
+        if body.account_ids is None and "account_ids" in body.model_fields_set:
+            # Lifting an account restriction restores the organisation-wide permissions of the role.
+            check_grant(db, p, body.role or u.role.code, body.permissions if "permissions" in body.model_fields_set else None)
         from app.models.banking import BankAccount
         if body.account_ids is not None:
             ids = set(body.account_ids)

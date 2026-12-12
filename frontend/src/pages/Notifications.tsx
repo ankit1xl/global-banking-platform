@@ -1,27 +1,33 @@
+/* featureos:table-standard-format1@1.8.2 */
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, Bell, CheckCheck, CheckCircle2, Info, XCircle } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCheck, CheckCircle2, Download, Info, Trash2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Card, CardHeader, Input, Select, Toggle } from '@/components/ui/primitives';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { request } from '@/services/http';
 import type { Page, Notification } from '@/types/api';
-import { Pagination } from '@/components/ui/DataTable';
+import { DataTable, Pagination, TableToolbar, colName, columnValue, downloadCsv, type Column } from '@/components/ui/DataTable';
 import { PageHeader, Tabs } from '@/components/ui/layout';
-import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
+import { EmptyState, TableSkeleton } from '@/components/ui/States';
 import { useAction } from '@/hooks/useMutationToast';
 import { notificationsApi } from '@/services/api';
 import { relative } from '@/utils/format';
 
 const ICON = { info: Info, success: CheckCircle2, warning: AlertTriangle, error: XCircle };
-const TONE = { info: 'text-sky-600 bg-sky-50 dark:bg-sky-900/30', success: 'text-olive-600 bg-olive-50 dark:bg-olive-900/30',
-  warning: 'text-amber-600 bg-amber-50 dark:bg-amber-900/30', error: 'text-red-600 bg-red-50 dark:bg-red-900/30' };
+const TONE = { info: 'text-accent-700 bg-accent-50 dark:text-accent-300 dark:bg-accent-700/20', success: 'text-olive-700 bg-olive-50 dark:text-olive-300 dark:bg-olive-900/30',
+  warning: 'text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-900/30', error: 'text-danger-700 bg-danger-50 dark:text-red-300 dark:bg-danger-700/20' };
 const PREF_LABELS: Record<string, string> = {
   sync_success: 'Successful synchronisation', connection_failed: 'Failed connections', auth_required: 'Authentication required',
   statement_missing: 'Missing statements', low_balance: 'Low-balance thresholds', reconciliation_mismatch: 'Reconciliation mismatches',
   duplicate_transaction: 'Duplicate transactions', job_failed: 'Failed background jobs', report_ready: 'Reports ready',
 };
+const PREF_GROUPS: { title: string; subtitle: string; keys: string[] }[] = [
+  { title: 'Bank connections & sync', subtitle: 'Results of automatic checks and connection health.', keys: ['sync_success', 'connection_failed', 'auth_required', 'statement_missing', 'job_failed'] },
+  { title: 'Balances & transactions', subtitle: 'Threshold breaches and data-quality signals.', keys: ['low_balance', 'reconciliation_mismatch', 'duplicate_transaction'] },
+  { title: 'Reports', subtitle: 'Generated and scheduled reports.', keys: ['report_ready'] },
+];
 
 export default function Notifications() {
   const navigate = useNavigate();
@@ -44,68 +50,74 @@ export default function Notifications() {
   const readAll = useAction(() => notificationsApi.readAll(), { invalidate: [['notifications']], success: 'All marked as read' });
   const read = useAction((id: string) => notificationsApi.read(id), { invalidate: [['notifications']] });
   const savePrefs = useAction((p: Record<string, boolean>) => notificationsApi.savePrefs(p), { invalidate: [['notification-prefs']], success: 'Preferences saved' });
+  const pageSelected = !!list.data?.items.length && (matching || list.data.items.every((n) => selected.includes(n.id)));
+  const grouped = prefs.data ? PREF_GROUPS.map((g) => ({ ...g, keys: g.keys.filter((k) => k in prefs.data!) })).filter((g) => g.keys.length) : [];
+  const ungrouped = prefs.data ? Object.keys(prefs.data).filter((k) => !PREF_GROUPS.some((g) => g.keys.includes(k))) : [];
+  const columns: Column<Notification>[] = [
+    { key: 'notification', header: 'Notification', mobile: 'title', fill: true, hideable: false, value: (n) => n.body ? `${n.title} — ${n.body}` : n.title, cell: (n) => { const Icon = ICON[n.severity]; const unread = !n.read_at; return (
+      <span className="flex min-w-0 items-start gap-3 [overflow-wrap:anywhere]">
+        <span className={clsx('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', TONE[n.severity])}><Icon className="h-4 w-4" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2"><span className={clsx('text-sm text-ink', unread ? 'font-semibold' : 'font-medium')}>{n.title}</span>
+            {unread && <span className="h-2 w-2 rounded-full bg-brand-600 dark:bg-brand-300" aria-label="Unread" />}</span>
+          {n.body && <span className={clsx('block mt-0.5 text-[13px] whitespace-normal', unread ? 'text-ink/80' : 'text-muted')}>{n.body}</span>}
+        </span>
+      </span>); } },
+    { key: 'type', header: 'Type', type: 'badge', mobile: 'meta', value: (n) => PREF_LABELS[n.type] ?? n.type, cell: (n) => <span className="text-[12.5px] text-muted whitespace-nowrap">{PREF_LABELS[n.type] ?? n.type}</span> },
+    { key: 'received', header: 'Received', type: 'date', align: 'right', mobile: 'meta', value: (n) => n.created_at, cell: (n) => <span className="text-[12px] text-muted whitespace-nowrap">{relative(n.created_at)}</span> },
+  ];
 
   return (
     <>
-      <PageHeader eyebrow="Inbox" title="Notifications" subtitle="Synchronisation results, authentication requests, balance alerts and reconciliation issues."
+      <PageHeader title="Notifications" subtitle="Synchronisation results, authentication requests, balance alerts and reconciliation issues."
         actions={tab !== 'prefs' && <Button variant="outline" icon={<CheckCheck className="h-4 w-4" />} loading={readAll.isPending}
           disabled={!list.data?.unread} onClick={() => readAll.mutate(undefined)}>Mark all as read</Button>} />
-      <div className="mb-4"><Tabs value={tab} onChange={(t) => { setTab(t); setPage(1); clearSelection(); }} tabs={[
-        { value: 'all', label: 'All' }, { value: 'unread', label: 'Unread', count: list.data?.unread }, { value: 'read', label: 'Read' }, { value: 'prefs', label: 'Preferences' }]} /></div>
+      <Tabs className="mb-5" value={tab} onChange={(t) => { setTab(t); setPage(1); clearSelection(); }} tabs={[
+        { value: 'all', label: 'All' }, { value: 'unread', label: 'Unread', count: list.data?.unread }, { value: 'read', label: 'Read' }, { value: 'prefs', label: 'Preferences' }]} />
       {tab === 'prefs' ? (
-        <Card>
-          <CardHeader title="In-app notification preferences" subtitle="Choose which events notify you" />
-          {prefs.data ? (
-            <ul className="divide-y divide-line">
-              {Object.entries(prefs.data).map(([k, v]) => (
-                <li key={k} className="flex items-center justify-between gap-4 py-3">
-                  <span className="text-sm text-ink">{PREF_LABELS[k] ?? k}</span>
-                  <Toggle label={PREF_LABELS[k] ?? k} checked={v} onChange={(nv) => savePrefs.mutate({ [k]: nv })} />
-                </li>
-              ))}
-            </ul>
-          ) : <TableSkeleton rows={5} cols={2} />}
-        </Card>
+        <div className="grid gap-4 lg:grid-cols-2">
+          {!prefs.data && <Card><TableSkeleton rows={5} cols={2} /></Card>}
+          {[...grouped, ...(ungrouped.length ? [{ title: 'Other events', subtitle: 'Additional in-app notifications.', keys: ungrouped }] : [])].map((g) => (
+            <Card key={g.title}>
+              <CardHeader title={g.title} subtitle={g.subtitle} />
+              <ul className="divide-y divide-line">
+                {g.keys.map((k) => (
+                  <li key={k} className="flex items-center justify-between gap-4 py-3">
+                    <span className="text-sm text-ink">{PREF_LABELS[k] ?? k}</span>
+                    <Toggle size="sm" label={PREF_LABELS[k] ?? k} checked={!!prefs.data?.[k]} onChange={(nv) => savePrefs.mutate({ [k]: nv })} />
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ))}
+        </div>
       ) : (
         <Card padded={false}>
-          <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4 border-b border-line">
-            <Input aria-label="Search notifications" placeholder="Search notifications" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); clearSelection(); }} />
-            <Select aria-label="Notification type" value={kind} onChange={(e) => { setKind(e.target.value); setPage(1); clearSelection(); }}><option value="">All types</option>{Object.entries(PREF_LABELS).map(([key, title]) => <option key={key} value={key}>{title}</option>)}</Select>
-            <Input aria-label="Notifications from date" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); clearSelection(); }} />
-            <Input aria-label="Notifications to date" type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); clearSelection(); }} />
-          </div>
-          <div className="flex flex-wrap items-center gap-3 p-4 border-b border-line text-sm">
-            <label className="flex items-center gap-2"><input type="checkbox" aria-label="Select current notification page" checked={!!list.data?.items.length && (matching || list.data.items.every((n) => selected.includes(n.id)))} onChange={(e) => { setMatching(false); setSelected(e.target.checked ? list.data?.items.map((n) => n.id) ?? [] : []); }} />Select page</label>
-            <span>{matching ? list.data?.total ?? 0 : selected.length} selected</span>
-            {!!selected.length && <Button size="sm" variant="outline" onClick={() => setMatching(true)}>Select all matching ({list.data?.total ?? 0})</Button>}
-            <Button size="sm" variant="outline" disabled={!selected.length && !matching} loading={bulk.isPending} onClick={() => bulk.mutate('read')}>Mark selected as read</Button>
-            <Button size="sm" variant="outline" disabled={!selected.length && !matching} onClick={() => setDeleting(true)}>Delete selected</Button>
-          </div>
-          {list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : !list.data ? <TableSkeleton /> : list.data.items.length === 0
-            ? <EmptyState icon={<Bell className="h-6 w-6" />} title={tab === 'unread' ? 'You are all caught up' : 'No notifications yet'} />
-            : (
-              <ul className="divide-y divide-line">
-                {list.data.items.map((n) => {
-                  const Icon = ICON[n.severity];
-                  return (
-                    <li key={n.id} className="flex min-w-0 items-center gap-2 pl-4">
-                      <input type="checkbox" aria-label={`Select ${n.title}`} checked={matching || selected.includes(n.id)} onChange={(e) => { setMatching(false); setSelected(e.target.checked ? [...selected, n.id] : selected.filter((id) => id !== n.id)); }} />
-                      <button className={clsx('min-w-0 flex-1 text-left flex flex-wrap sm:flex-nowrap gap-2 sm:gap-4 px-3 sm:px-5 py-4 hover:bg-surface-2 transition-colors', !n.read_at && 'bg-brand-50/40 dark:bg-brand-900/10')}
-                        onClick={() => { if (!n.read_at) read.mutate(n.id); if (n.link) navigate(n.link); }}>
-                        <span className={clsx('flex h-9 w-9 shrink-0 items-center justify-center rounded-xl', TONE[n.severity])}><Icon className="h-4 w-4" /></span>
-                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                          <span className="flex items-center gap-2"><span className={clsx('text-sm text-ink', !n.read_at && 'font-semibold')}>{n.title}</span>
-                            {!n.read_at && <span className="h-2 w-2 rounded-full bg-accent-500" aria-label="Unread" />}</span>
-                          {n.body && <span className="block mt-0.5 text-[13px] text-muted">{n.body}</span>}
-                        </span>
-                        <span className="w-full sm:w-auto shrink-0 text-[12px] text-muted whitespace-nowrap">{relative(n.created_at)}</span>
-                      </button>
-                      <Button variant="ghost" size="sm" aria-label={`Delete ${n.title}`} onClick={() => { setMatching(false); setSelected([n.id]); setDeleting(true); }}>Delete</Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+          <TableToolbar search={search} onSearch={(v) => { setSearch(v); setPage(1); clearSelection(); }} searchPlaceholder="Search notifications"
+            filters={<Select aria-label="Notification type" value={kind} onChange={(e) => { setKind(e.target.value); setPage(1); clearSelection(); }} className="w-auto min-w-[170px]">
+              <option value="">All types</option>{Object.entries(PREF_LABELS).map(([key, title]) => <option key={key} value={key}>{title}</option>)}</Select>}
+            summary={list.data ? `${list.data.total} notification(s)` : undefined}
+            actions={<>
+              <label className="flex items-center gap-2 text-[13px] text-muted"><input type="checkbox" className="h-4 w-4 rounded border-line-strong accent-brand-700" aria-label="Select current notification page" checked={pageSelected} onChange={(e) => { setMatching(false); setSelected(e.target.checked ? list.data?.items.map((n) => n.id) ?? [] : []); }} />Select page</label>
+              <Button variant="outline" size="sm" icon={<Download className="h-3.5 w-3.5" />} disabled={!list.data?.items.length} aria-label="Export CSV"
+                onClick={() => downloadCsv('notifications', columns.map(colName), (list.data?.items ?? []).map((n) => columns.map((c) => columnValue(c, n))))}>Export</Button>
+            </>}
+            advanced={<div className="grid gap-3 sm:grid-cols-2 lg:max-w-md">
+              <label className="text-[12.5px] text-muted">From<Input aria-label="Notifications from date" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); clearSelection(); }} className="mt-1" /></label>
+              <label className="text-[12.5px] text-muted">To<Input aria-label="Notifications to date" type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); clearSelection(); }} className="mt-1" /></label>
+            </div>} />
+          <DataTable rows={list.data?.items} loading={list.isLoading} error={list.error} onRetry={() => list.refetch()} rowKey={(n) => n.id} columns={columns} ariaLabel="Notifications"
+            selectable selected={new Set(matching ? list.data?.items.map((n) => n.id) ?? [] : selected)} onSelect={(next) => { setMatching(false); setSelected([...next]); }}
+            onRowClick={(n) => { if (!n.read_at) read.mutate(n.id); if (n.link) navigate(n.link); }}
+            rowClassName={(n) => clsx(!n.read_at && 'bg-brand-50/30 dark:bg-brand-900/10')}
+            rowActions={(n) => [{ label: `Delete ${n.title}`, icon: <Trash2 />, destructive: true, onClick: () => { setMatching(false); setSelected([n.id]); setDeleting(true); } }]}
+            bulkActions={() => <>
+              {matching ? <span className="text-muted">All {list.data?.total ?? 0} matching selected</span>
+                : <Button size="xs" variant="ghost" onClick={() => setMatching(true)}>Select all matching ({list.data?.total ?? 0})</Button>}
+              <Button size="sm" variant="outline" icon={<CheckCheck className="h-3.5 w-3.5" />} loading={bulk.isPending} onClick={() => bulk.mutate('read')}>Mark selected as read</Button>
+              <Button size="sm" variant="outline" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setDeleting(true)}>Delete selected</Button>
+            </>}
+            empty={<EmptyState icon={<Bell className="h-6 w-6" />} title={tab === 'unread' ? 'You are all caught up' : 'No notifications yet'} body={search || kind || from || to ? 'Try clearing the search or filters.' : undefined} />} />
           {list.data && <Pagination page={page} pages={list.data.pages} total={list.data.total} pageSize={30} onPage={setPage} />}
         </Card>
       )}

@@ -672,7 +672,7 @@ def test_saved_login_is_encrypted_and_never_returned(client, owner):
         assert row.connection.provider.code == "manual_upload"
 
 
-def test_bank_password_storage_is_rejected_for_every_customer(client, owner):
+def test_bank_password_storage_requires_explicit_consent(client, owner):
     account = _hdfc_manual_account(client)
     assert save_hdfc_login(client, account, password="SYNTHETIC-PASSWORD").status_code == 422
     assert save_hdfc_login(client, account, password=None).json()["has_password"] is False
@@ -1027,3 +1027,80 @@ def test_empty_run_now_reports_no_eligible_account_instead_of_success_zero(clien
     result = client.post("/api/v1/automation/run-now", json={})
     assert result.status_code == 409
     assert result.json()["error"]["code"] == "no_eligible_accounts"
+
+
+def test_observed_balance_retains_original_downloaded_pdf(client, owner, browser_enabled, monkeypatch):
+    import fitz
+    from types import SimpleNamespace
+    account = _hdfc_manual_account(client)
+    document = fitz.open()
+    document.new_page().insert_text((72, 72), 'Synthetic original bank statement')
+    original = document.tobytes()
+    document.close()
+    response = client.post(f"/api/v1/accounts/{account['id']}/browser/start", json={
+        'profile_key': 'hdfc_bank', 'login_only': True})
+    assert response.status_code == 202, response.text
+    with session_scope() as db:
+        job = db.get(AutomationJob, uuid.UUID(response.json()['job_id']))
+        job.payload = {**job.payload, 'statement_review': True}
+        job.result = {'observation_captured': True}
+        monkeypatch.setattr(browser_jobs, 'retrieve', lambda *args, **kwargs: [('bank-original.pdf', original)])
+        result = browser_jobs.browser_collect(SimpleNamespace(db=db, job=job, progress=Mock()), login_only=True)
+        assert len(result['statement_ids']) == 1
+        statement_id = result['statement_ids'][0]
+    downloaded = client.get(f'/api/v1/statements/{statement_id}/file')
+    assert downloaded.status_code == 200
+    assert downloaded.content == original
+    assert 'bank-original.pdf' in downloaded.headers['content-disposition']
+
+
+def test_opt_in_password_is_encrypted_reused_and_isolated_from_qr(client, owner, browser_enabled, monkeypatch):
+    account = _hdfc_manual_account(client)
+    url = f"/api/v1/accounts/{account['id']}/browser"
+    response = client.put(url+'/credentials', json={'profile_key':'hdfc_bank', 'customer_id':'TEST-LOGIN',
+        'password':'TEST-ONLY-PASSWORD', 'save_password':True})
+    assert response.status_code == 200, response.text
+    assert response.json()['has_password'] is True
+    status = client.get(url)
+    assert status.json()['has_password'] is True
+    assert 'TEST-ONLY-PASSWORD' not in status.text and 'TEST-LOGIN' not in status.text
+    with session_scope() as db:
+        account_row = db.get(BankAccount, uuid.UUID(account['id']))
+        assert 'TEST-ONLY-PASSWORD' not in account_row.browser_identifier_encrypted
+        assert decrypt_json(account_row.browser_identifier_encrypted, str(account_row.tenant_id))['password']=='TEST-ONLY-PASSWORD'
+    calls=[]
+    monkeypatch.setattr(browser_jobs,'retrieve',lambda *args,**kwargs:calls.append(kwargs) or [])
+    result=client.post(url+'/start',json={'profile_key':'hdfc_bank','login_only':True,'authenticate':True})
+    assert result.status_code==202, result.text
+    run_pending_once()
+    assert calls[-1]['password']=='TEST-ONLY-PASSWORD'
+    result=client.post(url+'/start',json={'profile_key':'hdfc_bank','login_only':True,'qr_login':True})
+    assert result.status_code==202, result.text
+    run_pending_once()
+    assert calls[-1]['password']=='' and calls[-1]['customer_id']==''
+    changed=client.put(url+'/credentials',json={'profile_key':'hdfc_bank','customer_id':'OTHER-LOGIN'})
+    assert changed.status_code==200 and changed.json()['has_password'] is False
+
+
+def test_unreviewed_password_fields_cannot_store_password_even_with_consent(client, owner):
+    account=_hdfc_manual_account(client)
+    profile=HDFC.model_dump(mode='json')
+    profile['login_fields_reviewed']=False
+    assert client.put('/api/v1/banks/browser-profiles/hdfc_bank',json=profile).status_code==200
+    response=client.put(f"/api/v1/accounts/{account['id']}/browser/credentials",json={
+        'profile_key':'hdfc_bank','customer_id':'TEST-LOGIN','password':'TEST-ONLY-PASSWORD','save_password':True})
+    assert response.status_code==422
+
+
+def test_pending_profile_can_store_but_cannot_submit_password(client, owner, browser_enabled, monkeypatch):
+    from app.api.routes import browser_banking
+    account=_hdfc_manual_account(client)
+    pending=HDFC.model_copy(update={'review_required':True})
+    assert pending.public()['capabilities']['password_storage'] is True
+    assert pending.public()['capabilities']['saved_login'] is False
+    monkeypatch.setattr(browser_banking,'profile_for',lambda *args:pending)
+    url=f"/api/v1/accounts/{account['id']}/browser"
+    response=client.put(url+'/credentials',json={'profile_key':'hdfc_bank','customer_id':'TEST-LOGIN','password':'TEST-ONLY-PASSWORD','save_password':True})
+    assert response.status_code==200 and response.json()['has_password'] is True
+    response=client.post(url+'/start',json={'profile_key':'hdfc_bank','login_only':True,'authenticate':True})
+    assert response.status_code==409

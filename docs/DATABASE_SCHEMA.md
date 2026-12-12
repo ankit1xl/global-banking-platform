@@ -9,6 +9,7 @@ carry `tenant_id → organizations.id` (tenant isolation from day one) and `crea
 |---|---|
 | `d0253a2ef9b5` initial schema | all tables, FKs, indexes, unique constraints |
 | `a1b2c3d4e5f6` immutability | trigger blocking UPDATE/DELETE on `audit_logs`; trigger blocking changes to original values of `transactions` |
+| `b7c8d9e0f1a2` automation-first connections | per-account automation columns (enabled flag, per-account cron, last attempt/success timestamps, last sync error), `connection_method` + `environment` on connections, `verification_status` on balances, partial unique index `uq_automation_jobs_active_collect` (one active collect job per account); **data fix** resets any balance/connection health that was set to `healthy` without a verified sync back to `unknown`/`not_applicable` |
 
 ```powershell
 cd backend
@@ -27,10 +28,10 @@ cd backend
 | Banking | `countries` | ISO code, default currency, open-banking framework |
 | | `bank_providers` | data channels with capabilities, auth method, consent, refresh frequency, **integration_status** |
 | | `institutions` | global (tenant NULL) or tenant-custom; unique (tenant, provider, external_id) |
-| | `bank_connections` | status, encrypted credentials (AES-GCM, tenant-bound), failure counters |
-| | `bank_accounts` | encrypted number + keyed hash (unique per tenant) + masked display; automation switch; thresholds |
+| | `bank_connections` | status, `connection_method` + `environment`, encrypted credentials (AES-GCM, tenant-bound), failure counters |
+| | `bank_accounts` | encrypted number + keyed hash (unique per tenant) + masked display; automation switch + per-account schedule; last attempt/success + last sync error; thresholds |
 | | `account_consents` | consent lifecycle per connection |
-| | `account_balances` | immutable snapshots; CHECK on `balance_type`; unique (account, type, as_of, source) |
+| | `account_balances` | immutable snapshots; CHECK on `balance_type`; `verification_status`; unique (account, type, as_of, source) |
 | | `exchange_rates` | dated rates; unique (tenant, base, quote, date, source) |
 | Statements | `statement_files` | original file metadata; unique (tenant, sha256) |
 | | `statements` | period, opening/closing, totals, arithmetic result, confidence, warnings, duplicate link |
@@ -42,7 +43,7 @@ cd backend
 | | `reconciliation_matches` | match type, score, reasons, `original_status`, manual decision fields |
 | | `reconciliation_exceptions` | type/severity/status with mandatory resolution notes |
 | Automation | `automation_settings` | master/pause, schedule, persisted `next_run_at` |
-| | `automation_jobs` | durable jobs; partial index for claiming; unique (tenant, idempotency_key) |
+| | `automation_jobs` | durable jobs; partial index for claiming; unique (tenant, idempotency_key); partial unique `uq_automation_jobs_active_collect` (one active collect job per account) |
 | | `automation_job_logs` | execution log lines |
 | System | `notifications`, `notification_preferences`, `audit_logs`, `system_settings`, `reports` | |
 

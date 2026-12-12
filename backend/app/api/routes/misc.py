@@ -10,7 +10,7 @@ from sqlalchemy import func, select, update
 
 from app.analytics import service as analytics
 from app.api import serializers as S
-from app.api.deps import DB, CurrentUser, Principal, require
+from app.api.deps import DB, Principal, TenantUser, require
 from app.audit.service import record as audit
 from app.core.config import get_settings
 from app.core.errors import NotFound, ValidationFailed
@@ -116,34 +116,34 @@ def list_notifications(db: DB, p: Principal = require("notifications:read"), unr
 
 
 @nt.get("/unread-count")
-def unread_count(db: DB, p: CurrentUser) -> dict:
+def unread_count(db: DB, p: TenantUser) -> dict:
     return {"unread": db.scalar(select(func.count(Notification.id)).where(Notification.user_id == p.user_id,
                                                                         Notification.read_at.is_(None))) or 0}
 
 
 @nt.post("/{notification_id}/read")
-def mark_read(notification_id: uuid.UUID, db: DB, p: CurrentUser) -> dict:
+def mark_read(notification_id: uuid.UUID, db: DB, p: TenantUser) -> dict:
     db.execute(update(Notification).where(Notification.id == notification_id, Notification.user_id == p.user_id)
                .values(read_at=datetime.now(UTC)))
     return {"ok": True}
 
 
 @nt.post("/read-all")
-def mark_all(db: DB, p: CurrentUser) -> dict:
+def mark_all(db: DB, p: TenantUser) -> dict:
     res = db.execute(update(Notification).where(Notification.user_id == p.user_id, Notification.read_at.is_(None))
                      .values(read_at=datetime.now(UTC)))
     return {"updated": res.rowcount}
 
 
 @nt.get("/preferences")
-def get_prefs(db: DB, p: CurrentUser) -> dict:
+def get_prefs(db: DB, p: TenantUser) -> dict:
     off = {x.type for x in db.scalars(select(NotificationPreference).where(NotificationPreference.user_id == p.user_id,
                                                                           NotificationPreference.in_app.is_(False)))}
     return {t: t not in off for t in NOTIFICATION_TYPES}
 
 
 @nt.put("/preferences")
-def put_prefs(body: NotificationPrefsUpdate, db: DB, p: CurrentUser) -> dict:
+def put_prefs(body: NotificationPrefsUpdate, db: DB, p: TenantUser) -> dict:
     for t, enabled in body.preferences.items():
         if t not in NOTIFICATION_TYPES:
             raise ValidationFailed(f"Unknown notification type {t}")

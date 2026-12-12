@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app.api import serializers as S
 from app.api.deps import DB, Principal, require
 from app.audit.service import record as audit
-from app.core.errors import NotFound
+from app.core.errors import Forbidden, NotFound
 from app.models.banking import BankAccount
 from app.models.reconciliation import ReconciliationException, ReconciliationMatch, ReconciliationSession
 from app.models.system import SystemSetting
@@ -22,9 +22,12 @@ router = APIRouter(prefix="/reconciliation", tags=["reconciliation"])
 
 @router.post("/run", status_code=201)
 def run(body: ReconcileRequest, db: DB, p: Principal = require("reconciliation:write")) -> dict:
+    override = body.rules.model_dump(exclude_none=True) if body.rules else None
+    if override and not p.has("settings:manage"):
+        raise Forbidden("Overriding the organisation's reconciliation rules requires settings management access")
     s = svc.run_reconciliation(db, tenant_id=p.tenant_id, account_id=body.account_id, statement_id=body.statement_id,
                                period_start=body.period_start, period_end=body.period_end, trigger="manual",
-                               user_id=p.user_id, rules_override=body.rules)
+                               user_id=p.user_id, rules_override=override or None)
     return S.recon_session(s)
 
 

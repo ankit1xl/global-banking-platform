@@ -1,5 +1,7 @@
+/* featureos:table-standard-format1@1.8.2 */
 import { Pause, Play, PlugZap, Power, PowerOff, RefreshCw } from 'lucide-react';
 import { Button, StatusBadge } from '@/components/ui/primitives';
+import type { MenuItem } from '@/components/ui/Menu';
 import { KeyValue } from '@/components/ui/layout';
 import { useAction } from '@/hooks/useMutationToast';
 import { accountsApi } from '@/services/api';
@@ -14,8 +16,7 @@ export function AutomationStatusBadge({ view }: { view: AutomationView | null | 
 }
 
 /** Per-account automation actions. Buttons only appear when the action is genuinely possible. */
-export function AutomationActions({ account, onConnect, size = 'sm' }: { account: Account; onConnect?: () => void;
-  size?: 'sm' | 'md' }) {
+function useAutomationState(account: Account) {
   const can = useAuth((s) => s.can);
   const inv = [['account', account.id], ['accounts'], ['automation'], ['jobs'], ['sync-history', account.id]];
   const act = useAction((a: 'enable' | 'pause' | 'resume' | 'disable') => accountsApi.automationAction(account.id, a), {
@@ -28,6 +29,27 @@ export function AutomationActions({ account, onConnect, size = 'sm' }: { account
     || v?.action_required === 'authorize';
   const manage = can('automation:manage');
   const browser = account.connection?.provider_code === 'browser_automation';
+  const canToggle = manage && (browser || !needsConnect) && status !== 'waiting_for_user';
+  const canDisable = manage && account.automation_enabled && (browser || !needsConnect);
+  return { can, act, sync, v, status, needsConnect, manage, canToggle, canDisable };
+}
+
+/** Pause / resume / enable / disable as menu items, for tables that keep only the primary action inline. */
+export function useAutomationMenuItems(account: Account): MenuItem[] {
+  const { act, canToggle, canDisable } = useAutomationState(account);
+  const items: MenuItem[] = [];
+  if (canToggle) {
+    if (!account.automation_enabled) items.push({ label: 'Enable automation', icon: <Power />, onClick: () => act.mutate('enable') });
+    else if (account.automation_paused) items.push({ label: 'Resume automation', icon: <Play />, onClick: () => act.mutate('resume') });
+    else items.push({ label: 'Pause automation', icon: <Pause />, onClick: () => act.mutate('pause') });
+  }
+  if (canDisable) items.push({ label: 'Disable automation', icon: <PowerOff />, onClick: () => act.mutate('disable') });
+  return items;
+}
+
+export function AutomationActions({ account, onConnect, size = 'sm', mode = 'all' }: { account: Account; onConnect?: () => void;
+  size?: 'sm' | 'md'; /** `primary` shows only Connect / Run sync now; pair it with useAutomationMenuItems. */ mode?: 'all' | 'primary' }) {
+  const { can, act, sync, v, status, needsConnect, manage, canToggle, canDisable } = useAutomationState(account);
 
   return (
     <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
@@ -36,17 +58,17 @@ export function AutomationActions({ account, onConnect, size = 'sm' }: { account
           {status === 'authorization_required' || v?.action_required === 'authorize' ? 'Authorise' : 'Connect bank'}</Button>
       )}
       {manage && COLLECTABLE.has(status) && (
-        <Button size={size} variant="outline" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={sync.isPending}
-          onClick={() => sync.mutate(undefined)}>Run sync now</Button>
+        <Button size={size} variant="outline" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={sync.isPending} aria-label="Run sync now" title="Run sync now"
+          onClick={() => sync.mutate(undefined)}>{mode === 'primary' ? 'Sync' : 'Run sync now'}</Button>
       )}
-      {manage && (browser || !needsConnect) && status !== 'waiting_for_user' && (!account.automation_enabled ? (
+      {mode === 'all' && canToggle && (!account.automation_enabled ? (
         <Button size={size} variant="outline" icon={<Power className="h-3.5 w-3.5" />} onClick={() => act.mutate('enable')}>Enable automation</Button>
       ) : account.automation_paused ? (
         <Button size={size} variant="outline" icon={<Play className="h-3.5 w-3.5" />} onClick={() => act.mutate('resume')}>Resume</Button>
       ) : (
         <Button size={size} variant="outline" icon={<Pause className="h-3.5 w-3.5" />} onClick={() => act.mutate('pause')}>Pause</Button>
       ))}
-      {manage && account.automation_enabled && (browser || !needsConnect) && (
+      {mode === 'all' && canDisable && (
         <Button size={size} variant="ghost" icon={<PowerOff className="h-3.5 w-3.5" />} onClick={() => act.mutate('disable')}>Disable</Button>
       )}
     </div>

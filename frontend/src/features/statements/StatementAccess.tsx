@@ -69,12 +69,16 @@ export function StatementPipeline({ statement: s }: { statement: Statement }) {
     { label: 'Figures verified', done: valid, detail: valid ? 'Arithmetic checked' : s.arithmetic_valid === false ? 'Balance mismatch: review required' : 'Review or extraction needed' },
     { label: 'Reconciliation', done: !!session && session.status !== 'running', detail: session ? session.status === 'running' ? 'Checks in progress' : session.exception_count ? `${session.exception_count} exception(s)` : session.has_book_side ? 'Bank and cash-book checked' : 'Statement integrity checked' : s.duplicate_of_id ? 'See the original period statement' : s.auto_reconcile === false ? 'Automatic reconciliation is off' : valid ? 'Queued automatically' : 'Starts after validation' },
   ];
+  const current = steps.findIndex(step => !step.done);
   return <Card className="mb-4">
     <CardHeader title="Statement processing" subtitle="Upload → unlock → extract → verify → reconcile. Bank layouts are detected from the file; unclear figures pause for review." />
     <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-      {steps.map(step => <li key={step.label} className="rounded-xl border border-line p-3">
-        <div className="flex items-center gap-2 text-sm font-medium">{step.done ? <CheckCircle2 className="h-4 w-4 shrink-0 text-olive-600" /> : <Clock3 className="h-4 w-4 shrink-0 text-muted" />}{step.label}</div>
-        <p className="mt-2 text-xs text-muted">{step.detail}</p>
+      {steps.map((step, i) => <li key={step.label} aria-current={i === current ? 'step' : undefined}
+        className={`relative rounded-xl border p-3 transition-colors ${step.done ? 'border-olive-200 bg-olive-50/50 dark:border-olive-800/60 dark:bg-olive-900/10' : i === current ? 'border-brand-300 bg-brand-50/40 dark:border-brand-700 dark:bg-brand-900/20' : 'border-line'}`}>
+        <div className="flex items-center gap-2 text-sm font-medium text-ink">
+          {step.done ? <CheckCircle2 className="h-4 w-4 shrink-0 text-olive-600" /> : <Clock3 className={`h-4 w-4 shrink-0 ${i === current ? 'text-brand-600' : 'text-muted'}`} />}
+          <span className="text-[11px] font-semibold text-muted num">{i + 1}</span>{step.label}</div>
+        <p className="mt-2 text-xs text-muted leading-relaxed">{step.detail}</p>
       </li>)}
     </ol>
     {session && <div className="mt-4 flex flex-wrap items-center gap-3"><Link className="link text-sm" to={`/reconciliation/${session.id}`}>View reconciliation result</Link>

@@ -228,6 +228,8 @@ def tick() -> int:
                 except (ValueError, KeyError) as exc:  # invalid cron/time zone: surface, never crash the tick
                     acc.last_sync_error = f"Invalid account schedule: {exc}"
                     acc.next_sync_at = None
+        from app.services.expense_budgets import tick as expense_budget_tick
+        expense_budget_tick(db, now)
         from app.integrations.finzola.gateway import schedule_tick
         schedule_tick(db, now)
         from app.services.schedules import tick as schedule_named

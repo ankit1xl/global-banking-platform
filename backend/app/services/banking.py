@@ -117,6 +117,8 @@ def update_account(db: Session, p: Principal, account_id: uuid.UUID, body: Accou
         raise ValidationFailed("Email preference cannot be empty")
     if automation is not None and not p.has("automation:manage"):
         raise Forbidden("You do not have permission to manage automation")
+    if ("sync_schedule" in changes or "timezone" in changes) and not p.has("automation:manage"):
+        raise Forbidden("Changing an account's collection schedule requires automation management access")
     for field in ("nickname", "account_type", "currency", "country_code", "institution_id", "account_number"):
         if field in changes and changes[field] is None:
             raise ValidationFailed(f"{field} cannot be empty")

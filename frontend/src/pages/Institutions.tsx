@@ -1,14 +1,16 @@
+/* featureos:table-standard-format1@1.8.2 */
 import { BankAccountsConnections } from '@/features/institutions/BankAccountsConnections';
 import { ApiError, request } from '@/services/http';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Landmark, Plus, Search } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
-import { Badge, Button, Card, CardHeader, DemoBadge, Field, Input, Select, StatusBadge, Textarea } from '@/components/ui/primitives';
-import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
+import { Download, ExternalLink, ImageUp, Landmark, Plus } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Badge, Button, Card, DemoBadge, Field, Initials, Input, Select, StatusBadge, Textarea } from '@/components/ui/primitives';
+import { DataTable, Pagination, TableToolbar, colName, columnValue, downloadCsv, type Column } from '@/components/ui/DataTable';
+import type { MenuItem } from '@/components/ui/Menu';
+import { CardsSkeleton, EmptyState } from '@/components/ui/States';
 import { Modal } from '@/components/ui/Modal';
 import { Notice, PageHeader, Tabs } from '@/components/ui/layout';
-import { EmptyState } from '@/components/ui/States';
 import { useDebounce } from '@/hooks/useDebounce';
 import { errorText, useAction } from '@/hooks/useMutationToast';
 import { institutionsApi } from '@/services/api';
@@ -62,10 +64,6 @@ function AddInstitution({ open, onClose, onAdded, initialCountry }: { open: bool
   </Modal>;
 }
 
-function BankLogoUpload({id}:{id:string}) {
-  const upload=useAction((file:File)=>{const form=new FormData();form.append('file',file);return request(`/institutions/${id}/logo`,{method:'PUT',form});},{success:'Bank logo saved for your organisation alert emails'});
-  return <label className="block text-xs text-muted mt-2">{upload.isPending?'Saving logo...':'Email logo (PNG)'}<input aria-label="Upload bank email logo" disabled={upload.isPending} className="block max-w-[180px] text-xs mt-1" type="file" accept="image/png" onChange={e=>{const file=e.target.files?.[0];if(file)upload.mutate(file);}}/>{upload.error && <span className="block text-red-600">{errorText(upload.error)}</span>}</label>;
-}
 
 const providerGuide:Record<string,{title:string;description:string;next:string}>={
   manual_upload:{title:'Upload a bank statement',description:'Download a PDF, CSV or Excel statement from your bank and upload it here. Works without a live bank connection.',next:'Add an account, then upload its statement.'},
@@ -79,63 +77,80 @@ function ProviderCard({ p }: { p: Provider }) {
   const [country,setCountry]=useState(p.countries.find(c=>c!=='*') ?? 'GB');
   const sync=useAction(()=>institutionsApi.sync(p.code,country),{success:r=>`${r.fetched} banks returned; ${r.created} added`,invalidate:[['institutions']]});
   const guide=providerGuide[p.code] ?? {title:p.name,description:'An optional service for connecting supported bank accounts.',next:'Choose a bank to see its available connection methods.'};
-  return <Card className="flex flex-col gap-4"><div><h3 className="text-lg font-semibold">{guide.title}</h3><Badge tone={p.configured?'success':'neutral'}>{p.code==='manual_upload'?'Ready to use':p.configured?'Service configured':'Administrator setup needed'}</Badge></div><p className="text-sm text-muted">{guide.description}</p><div className="rounded-xl border border-line bg-surface-2 p-3 text-sm"><strong>What to do</strong><p className="mt-1">{guide.next}</p></div><Link className="link text-sm" to={`/accounts?add=1${country?`&country=${country}`:''}`}>Choose bank & add account</Link><details className="text-xs text-muted"><summary className="cursor-pointer">Technical details for administrators</summary><div className="mt-3 space-y-2"><p>{p.name} | {p.integration_status.replaceAll('_',' ')}</p><p>Countries: {p.countries[0]==='*'?'Worldwide statement upload':p.countries.join(', ')}</p><p>{p.notes}</p>{can('connections:manage') && p.capabilities.includes('institutions') && <div className="space-y-2"><Field label="Provider directory country code"><Input value={country} maxLength={2} onChange={e=>setCountry(e.target.value.toUpperCase())}/></Field><Button variant="outline" disabled={!p.configured || country.length!==2} loading={sync.isPending} onClick={()=>sync.mutate(undefined)}>Refresh provider bank directory</Button>{sync.error && <p>{errorText(sync.error)}</p>}</div>}{p.documentation_url && <a className="link" href={p.documentation_url} target="_blank" rel="noopener noreferrer">Provider setup documentation</a>}</div></details></Card>;
+  return <Card className="flex flex-col gap-4"><div className="flex items-start justify-between gap-3"><h3 className="text-[15px] font-semibold text-ink">{guide.title}</h3><Badge tone={p.configured?'success':'neutral'} dot>{p.code==='manual_upload'?'Ready to use':p.configured?'Service configured':'Administrator setup needed'}</Badge></div><p className="text-[13px] text-muted leading-relaxed">{guide.description}</p><div className="rounded-lg border border-line bg-surface-2 p-3 text-[13px]"><p className="font-medium text-ink">What to do</p><p className="mt-1 text-muted">{guide.next}</p></div><Link className="link text-[13px]" to={`/accounts?add=1${country?`&country=${country}`:''}`}>Choose bank & add account</Link><details className="text-xs text-muted mt-auto"><summary className="cursor-pointer hover:text-ink">Technical details for administrators</summary><div className="mt-3 space-y-2"><p>{p.name} | {p.integration_status.replaceAll('_',' ')}</p><p>Countries: {p.countries[0]==='*'?'Worldwide statement upload':p.countries.join(', ')}</p><p>{p.notes}</p>{can('connections:manage') && p.capabilities.includes('institutions') && <div className="space-y-2"><Field label="Provider directory country code"><Input value={country} maxLength={2} onChange={e=>setCountry(e.target.value.toUpperCase())}/></Field><Button variant="outline" size="sm" disabled={!p.configured || country.length!==2} loading={sync.isPending} onClick={()=>sync.mutate(undefined)}>Refresh provider bank directory</Button>{sync.error && <p className="text-danger-600">{errorText(sync.error)}</p>}</div>}{p.documentation_url && <a className="link" href={p.documentation_url} target="_blank" rel="noopener noreferrer">Provider setup documentation</a>}</div></details></Card>;
 }
 
 export default function Institutions() {
   const [params,setParams]=useSearchParams();
+  const navigate=useNavigate();
+  const [hidden,setHidden]=useState<Set<string>>(()=>new Set(['ccy']));
   const requestedTab=params.get('tab');
   const tab:'institutions'|'providers'|'accounts'=requestedTab==='providers' || requestedTab==='accounts'?requestedTab:'institutions';
   const setTab=(value:typeof tab)=>{const next=new URLSearchParams(params);next.set('tab',value);setParams(next);};
   const [country, setCountry] = useState('AE');
   const [availability,setAvailability]=useState('');
   const [method,setMethod]=useState('');
+  const [currency,setCurrency]=useState('');
+  const [hasAccounts,setHasAccounts]=useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [add, setAdd] = useState(false);
   const can = useAuth((s) => s.can);
   const dq = useDebounce(q);
   const countries = useQuery({ queryKey: ['countries'], queryFn: institutionsApi.countries });
-  const list = useQuery({ queryKey: ['institutions', country, dq, page, availability, method], queryFn: () => institutionsApi.list({ country, q: dq, page, page_size: 25, availability, method }) });
+  const list = useQuery({ queryKey: ['institutions', country, dq, page, availability, method, currency, hasAccounts], queryFn: () => institutionsApi.list({ country, q: dq, page, page_size: 25, availability, method, currency, has_accounts:hasAccounts || undefined }) });
   const providers = useQuery({ queryKey: ['providers'], queryFn: institutionsApi.providers, enabled: tab === 'providers' });
 
+  const logoInput = useRef<HTMLInputElement>(null);
+  const [logoFor, setLogoFor] = useState<string | null>(null);
+  const uploadLogo = useAction((file: File) => { const form = new FormData(); form.append('file', file); return request(`/institutions/${logoFor}/logo`, { method: 'PUT', form }); },
+    { success: 'Bank logo saved for your organisation alert emails', invalidate: [['institutions']] });
+
   const cols: Column<Institution>[] = [
-    { key: 'name', header: 'Bank', mobile: 'title', cell: (i) => <div className="flex items-center gap-3 min-w-0">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-200 text-[12px] font-semibold">
-        {i.logo_url ? <img src={i.logo_url} alt={`${i.name} logo`} className="h-8 w-12 object-contain bg-white rounded"/> : i.name.slice(0, 2).toUpperCase()}</span>
-      <div className="min-w-0"><div className="flex items-center gap-2"><span className="font-medium text-ink truncate">{i.name}</span><DemoBadge show={i.is_demo} /></div>
-        <div className="text-[12px] text-muted">{i.bic ?? '—'}{i.is_custom ? ' · custom' : ''}</div>{(i.website || i.notes) && <details className="mt-2 text-xs"><summary className="cursor-pointer text-muted">Bank details</summary>{i.website && <a className="link block mt-1" href={i.website} target="_blank" rel="noopener noreferrer">{i.website}</a>}{i.notes && <p className="mt-1 text-muted whitespace-pre-wrap">{i.notes}</p>}</details>}</div></div> },
-    { key: 'country', header: 'Country', mobile: 'meta', cell: (i) => <Badge>{i.country_code}</Badge> },
-    { key: 'provider', header: 'Connection method', cell: (i) => <div><div className="text-[13px] text-ink">{i.provider.name}</div>{i.provider.code === 'manual_upload' && <p className="text-xs text-muted">Manual Statements ? upload an export to import data</p>}
-      <StatusBadge status={i.provider.integration_status} /></div> },
-    { key: 'actual', header: 'Connection availability', cell: (i) => <div><Badge>{i.connection_status ?? 'Not verified'}</Badge><p className="text-xs text-muted mt-1">{i.connection_methods?.filter((m)=>m.available).map((m)=>m.label).join(' ? ')}</p></div> },
-    { key: 'caps', header: 'Data available', cell: (i) => <div className="flex flex-wrap gap-1">
-      {i.supports_balances && <Badge>Balances</Badge>}{i.supports_transactions && <Badge>Transactions</Badge>}{i.supports_statements && <Badge>Statements</Badge>}</div> },
-    { key: 'ccy', header: 'Currencies', cell: (i) => <span className="text-[13px]">{i.supported_currencies.join(', ') || '—'}</span> },
-    { key: 'add', header: 'Add account', cell: (i) => can('accounts:write') && <div><Link className="link" to={`/accounts?add=1&country=${i.country_code}&institution_id=${i.id}`}>Add bank account</Link>{i.external_id?.startsWith('directory:AE:') ? <p className="text-xs text-muted mt-2">Built-in bank logo</p> : <BankLogoUpload id={i.id}/>}</div> },
-    { key: 'accounts', header: 'Your accounts', align: 'right', cell: (i) => <span className="num">{i.account_count ?? 0}</span> },
+    { key: 'name', header: 'Bank', type: 'text', mobile: 'title', hideable: false, pin: 'left', fill: true, value: (i) => `${i.name} ${i.bic ?? ''}`, cell: (i) => <div className="flex items-center gap-3 min-w-0">
+      {i.logo_url ? <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white ring-1 ring-inset ring-line"><img src={i.logo_url} alt={`${i.name} logo`} className="h-6 w-6 object-contain"/></span> : <Initials name={i.name} size="sm" />}
+      <div className="min-w-0 leading-tight"><div className="flex items-center gap-2"><span className="font-medium text-ink truncate" title={i.notes ? `${i.name} — ${i.notes}` : i.name}>{i.name}</span><DemoBadge show={i.is_demo} /></div>
+        <div className="text-[12px] text-muted truncate">{i.bic ?? 'No BIC'}{i.is_custom ? ' · custom' : ''}{i.website ? <> · <a className="link" href={i.website} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>Website</a></> : null}</div></div></div> },
+    { key: 'country', header: 'Country', type: 'badge', mobile: 'meta', filterable: true, value: (i) => i.country_code, cell: (i) => <Badge>{i.country_code}</Badge> },
+    { key: 'provider', header: 'Connection method', type: 'text', filterable: true, value: (i) => i.provider.name, cell: (i) => <div className="leading-tight">
+      <div className="text-ink" title={i.provider.code === 'manual_upload' ? 'Upload an export from your bank to import data' : undefined}>{i.provider.name}</div><div className="mt-1"><StatusBadge status={i.provider.integration_status} /></div></div> },
+    { key: 'actual', header: 'Connection availability', type: 'status', filterable: true, value: (i) => i.connection_status ?? 'Not verified', cell: (i) => { const methods = i.connection_methods?.filter((m)=>m.available).map((m)=>m.label).join(' · '); return <Badge title={methods || undefined}>{i.connection_status ?? 'Not verified'}</Badge>; } },
+    { key: 'caps', header: 'Data available', type: 'badge', value: (i) => [i.supports_balances && 'Balances', i.supports_transactions && 'Transactions', i.supports_statements && 'Statements'].filter(Boolean).join(', '), cell: (i) => { const caps = [i.supports_balances && 'Balances', i.supports_transactions && 'Transactions', i.supports_statements && 'Statements'].filter(Boolean) as string[]; return caps.length ? <span className="block max-w-[180px] truncate text-[12.5px] text-ink" title={caps.join(', ')}>{caps.join(' · ')}</span> : <span className="text-muted">—</span>; } },
+    { key: 'ccy', header: 'Currencies', type: 'text', value: (i) => i.supported_currencies.join(', ') || '—', cell: (i) => <span className="max-w-[160px] truncate block" title={i.supported_currencies.join(', ')}>{i.supported_currencies.join(', ') || '—'}</span> },
+    { key: 'accounts', header: 'Accounts', label: 'Your accounts', type: 'number', align: 'right', value: (i) => i.account_count ?? 0, cell: (i) => <span className="num">{i.account_count ?? 0}</span> },
   ];
+  const rowActions = can('accounts:write') ? (i: Institution): MenuItem[] => [
+    { label: 'Add bank account', icon: <Plus />, onClick: () => navigate(`/accounts?add=1&country=${i.country_code}&institution_id=${i.id}`) },
+    ...(i.external_id?.startsWith('directory:AE:') ? [] : [{ label: 'Upload email logo (PNG)', icon: <ImageUp />, hint: 'Shown in alert emails for this bank', onClick: () => { setLogoFor(i.id); logoInput.current?.click(); } }]),
+    ...(i.website ? [{ label: 'Open bank website', icon: <ExternalLink />, onClick: () => window.open(i.website!, '_blank', 'noopener,noreferrer') }] : []),
+  ] : undefined;
 
   return (
     <>
-      <PageHeader eyebrow="Banking" title="Banks & Connections"
+      <PageHeader title="Banks & Connections"
         subtitle="Choose your bank and understand how your financial data can be accessed."
-        actions={can('accounts:write') && <><Link className="link" to="/accounts?add=1">Add bank account</Link><Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add bank</Button></>} />
+        actions={can('accounts:write') && <><Button variant="outline" onClick={() => navigate('/accounts?add=1')}>Add bank account</Button><Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add bank</Button></>} />
       <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={[{ value: 'institutions', label: 'Banks Directory', count: list.data?.total },
         { value: 'accounts', label: 'Bank accounts & connection status' }, { value: 'providers', label: 'Connection Providers' }]} /></div>
       {tab === 'institutions' ? (
         <Card padded={false}>
-          <div className="flex flex-col sm:flex-row gap-3 p-4 border-b border-line">
-            <div className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
-              <Input aria-label="Search institutions" placeholder="Search banks…" className="pl-9" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
-            <Select aria-label="Country" className="sm:w-56" value={country} onChange={(e) => { setCountry(e.target.value); setPage(1); }}>
-              <option value="">All countries</option>{countries.data?.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
-            </Select>
-            <Select aria-label="Connection availability" value={availability} onChange={(e)=>{setAvailability(e.target.value);setPage(1);}}><option value="">All availability</option>{['Available','Configured','Pending Verification','Manual Statements','Planned','Unavailable'].map((s)=><option key={s}>{s}</option>)}</Select>
-            <Select aria-label="Connection method filter" value={method} onChange={(e)=>{setMethod(e.target.value);setPage(1);}}><option value="">All methods</option><option value="manual_statement_import">Statement upload</option><option value="permitted_browser_automation">Bank portal automation</option><option value="authorised_data_provider">Authorised data provider</option><option value="official_bank_api">Official bank API</option></Select>
-          </div>
-          <DataTable columns={cols} rows={list.data?.items} rowKey={(i) => i.id} loading={list.isLoading} error={list.error}
-            empty={<EmptyState icon={<Landmark className="h-6 w-6" />} title="No institutions found" body="Add any bank as a statement-upload institution." />} />
+          <TableToolbar columns={cols} hiddenColumns={hidden} onHiddenColumns={setHidden}
+            search={q} onSearch={(v) => { setQ(v); setPage(1); }} searchPlaceholder="Search institutions"
+            summary={list.data ? `${list.data.total} banks` : undefined}
+            filterCount={[currency, hasAccounts].filter(Boolean).length} onClearFilters={()=>{setCurrency('');setHasAccounts('');setPage(1);}}
+            actions={<Button variant="outline" size="sm" icon={<Download className="h-3.5 w-3.5" />} disabled={!list.data?.items.length} aria-label="Export CSV"
+              onClick={() => { const exportable = cols.filter((c) => c.type !== 'actions' && !hidden.has(c.key)); downloadCsv('banks', exportable.map(colName), (list.data?.items ?? []).map((i) => exportable.map((c) => columnValue(c, i)))); }}>Export</Button>}
+            filters={<>
+              <Select aria-label="Country" className="w-auto sm:w-48" value={country} onChange={(e) => { setCountry(e.target.value); setPage(1); }}>
+                <option value="">All countries</option>{countries.data?.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+              </Select>
+              <Select aria-label="Connection availability" className="w-auto sm:w-44" value={availability} onChange={(e)=>{setAvailability(e.target.value);setPage(1);}}><option value="">All availability</option>{['Available','Configured','Pending Verification','Manual Statements','Planned','Unavailable'].map((s)=><option key={s}>{s}</option>)}</Select>
+              <Select aria-label="Connection method filter" className="w-auto sm:w-48" value={method} onChange={(e)=>{setMethod(e.target.value);setPage(1);}}><option value="">All methods</option><option value="manual_statement_import">Statement upload</option><option value="permitted_browser_automation">Bank portal automation</option><option value="authorised_data_provider">Authorised data provider</option><option value="official_bank_api">Official bank API</option></Select>
+            </>}
+            advanced={<div className="grid gap-3 sm:grid-cols-2"><Field label="Supported currency"><Input maxLength={3} value={currency} placeholder="All currencies, e.g. INR" onChange={e=>{setCurrency(e.target.value.replace(/[^a-z]/gi,'').toUpperCase());setPage(1);}} /></Field><Field label="Accounts added"><Select value={hasAccounts} onChange={e=>{setHasAccounts(e.target.value);setPage(1);}}><option value="">All banks</option><option value="true">With saved accounts</option><option value="false">No accounts added yet</option></Select></Field><div className="flex items-end"><Button variant="outline" onClick={()=>{setCountry('');setQ('');setAvailability('');setMethod('');setCurrency('');setHasAccounts('');setPage(1);}}>Clear filters</Button></div></div>} />
+          <input ref={logoInput} type="file" accept="image/png" className="sr-only" tabIndex={-1} aria-label="Upload bank email logo" onChange={(e) => { const file = e.target.files?.[0]; if (file && logoFor) uploadLogo.mutate(file); e.target.value = ''; }} />
+          <DataTable columns={cols} hiddenColumns={hidden} rows={list.data?.items} rowKey={(i) => i.id} loading={list.isLoading} error={list.error} onRetry={() => void list.refetch()} ariaLabel="Banks directory" rowActions={rowActions}
+            empty={<EmptyState icon={<Landmark className="h-6 w-6" />} title="No institutions found" body="Add any bank as a statement-upload institution." action={can('accounts:write') && <Button variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>Add bank</Button>} />} />
           {list.data && <Pagination page={page} pages={list.data.pages} total={list.data.total} pageSize={25} onPage={setPage} />}
         </Card>
       ) : tab === 'accounts' ? <BankAccountsConnections/> : (
@@ -149,7 +164,7 @@ export default function Institutions() {
         </>
       )}
       <AddInstitution initialCountry={country} open={add} onClose={() => setAdd(false)} onAdded={country=>{setCountry(country);setQ('');setPage(1);}} />
-      {tab === 'providers' && !providers.data && <Card className="mt-4"><CardHeader title="Loading providers…" /></Card>}
+      {tab === 'providers' && !providers.data && <div className="mt-4"><CardsSkeleton n={3} /></div>}
     </>
   );
 }

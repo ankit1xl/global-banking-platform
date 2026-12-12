@@ -81,6 +81,8 @@ def bootstrap_tenant(db: Session, tenant_id: uuid.UUID) -> None:
     from app.services.tenancy import attach_subscription
     attach_subscription(db, tenant_id)
     ensure_default_categories(db, tenant_id)
+    from app.services.expenses import ensure_categories
+    ensure_categories(db, tenant_id)
     org = db.get(Organization, tenant_id)
     if db.scalar(select(AutomationSettings).where(AutomationSettings.tenant_id == tenant_id)) is None:
         db.add(AutomationSettings(tenant_id=tenant_id, timezone=org.timezone if org else "Europe/London"))

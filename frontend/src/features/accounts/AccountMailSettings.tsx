@@ -28,12 +28,12 @@ export function AccountMailSettings({ accountId }: { accountId: string }) {
   }, { success: 'Account sender settings saved', invalidate: [['account-mail', accountId], ['monitoring', accountId], ['mail-activity']] });
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(undefined); };
   useEffect(()=>{if(q.data && window.location.hash==='#smtp') document.getElementById('smtp')?.scrollIntoView({block:'start'});},[q.data]);
-  return <section id="smtp" className="mt-4 border-t pt-4">
-    <h3 className="font-semibold">Custom sender / SMTP (optional)</h3>
-    <p className="my-3 text-sm text-muted">The platform or organisation sender is used by default when available. Add an account-specific sender here only if you need one. Alerts go to the recipients saved above.</p>
-    {q.isError && <Notice tone="warning">Sender settings could not load. <Button type="button" onClick={() => q.refetch()}>Retry</Button></Notice>}
+  return <section id="smtp" className="mt-4">
+    <h3 className="text-[14px] font-semibold text-ink">Custom sender / SMTP (optional)</h3>
+    <p className="my-3 text-[13px] text-muted">The platform or organisation sender is used by default when available. Add an account-specific sender here only if you need one. Alerts go to the recipients saved above.</p>
+    {q.isError && <Notice tone="warning" action={<Button type="button" size="sm" variant="outline" onClick={() => q.refetch()}>Retry</Button>}>Sender settings could not load.</Notice>}
     {q.data && <form onSubmit={submit} className="space-y-3">
-      <p className="text-sm">{q.data.configured ? 'Account sender saved; delivery is confirmed only after a successful email job.' : 'No sender saved for this account.'}</p>
+      <p className="text-[13px] text-muted">{q.data.configured ? 'Account sender saved; delivery is confirmed only after a successful email job.' : 'No sender saved for this account.'}</p>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <Field label="SMTP host" htmlFor={`smtp-host-${accountId}`}><Input id={`smtp-host-${accountId}`} required value={form.host} onChange={e => setForm({ ...form, host: e.target.value })} placeholder="Mail provider SMTP hostname" /></Field>
         <Field label="SMTP port" htmlFor={`smtp-port-${accountId}`}><Input id={`smtp-port-${accountId}`} type="number" min="1" max="65535" required value={form.port} onChange={e => setForm({ ...form, port: Number(e.target.value) })} /></Field>

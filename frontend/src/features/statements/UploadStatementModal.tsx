@@ -45,13 +45,13 @@ export function UploadStatementModal({ open, onClose, accountId }: { open: boole
         onClick={() => up.mutate({ a: accountId || acc, batch: files })}>Upload & process {files.length || ''} file(s)</Button></>}>
     {up.data ? <div className="space-y-4">
       {locked && <Notice tone="warning" title="One password for this account"><Link to={`/statements/${locked.id}`} onClick={close} className="link">Unlock the first protected PDF</Link>. The software will then continue other password-blocked statements from this account automatically.</Notice>}
-      <ul className="space-y-3">{up.data.map((result, index) => <li key={index} className="rounded-xl border border-line p-4 text-sm">
-        <p className="mb-2 break-all font-medium">{result.filename}</p>
+      <ul className="space-y-2">{up.data.map((result, index) => <li key={index} className={clsx('rounded-xl border p-4 text-sm', result.error ? 'border-danger-200 bg-danger-50/40 dark:border-danger-700/50 dark:bg-danger-700/10' : 'border-line')}>
+        <p className="mb-2 break-all font-medium text-ink">{result.filename}</p>
         {result.statement ? <div className="flex flex-wrap items-center gap-3">
           <StatusBadge status={result.statement.processing_status} />
           <span className="text-muted">{result.duplicate ? 'Already imported' : result.statement.password_required ? 'PDF password needed' : `${result.statement.transaction_count ?? 0} transaction(s)`}</span>
           <Link className="link" to={`/statements/${result.statement.id}`} onClick={close}>Open statement</Link>
-        </div> : <p className="text-red-700 dark:text-red-300">{result.error}</p>}
+        </div> : <p className="text-danger-700 dark:text-red-300">{result.error}</p>}
       </li>)}</ul>
     </div> : <div className="space-y-4">
       {!accountId && <Field label="Bank account" htmlFor="up-acc" required><Select id="up-acc" value={acc} disabled={up.isPending} onChange={e => setAcc(e.target.value)}>
@@ -60,14 +60,15 @@ export function UploadStatementModal({ open, onClose, accountId }: { open: boole
       <div onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}
         onClick={() => !up.isPending && input.current?.click()} role="button" tabIndex={0}
         onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && !up.isPending && input.current?.click()}
-        className={clsx('flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center cursor-pointer transition', drag ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-900/20' : 'border-line hover:border-brand-300 hover:bg-surface-2')}>
-        <UploadCloud className="h-8 w-8 text-brand-500 mb-3" />
-        <p className="text-sm font-medium">{files.length ? `${files.length} file(s) selected` : 'Drop statements here or click to browse'}</p>
+        className={clsx('flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center cursor-pointer transition-colors', drag ? 'border-brand-400 bg-brand-50/60 dark:bg-brand-900/20' : 'border-line hover:border-brand-300 hover:bg-surface-2')}>
+        <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300"><UploadCloud className="h-5 w-5" /></span>
+        <p className="text-sm font-medium text-ink">{files.length ? `${files.length} file(s) selected` : 'Drop statements here or click to browse'}</p>
         <p className="mt-1 text-xs text-muted">PDF, Excel or CSV · up to 25 MB per file</p>
         <input ref={input} aria-label="Statement files" type="file" accept={ACCEPT} multiple disabled={up.isPending} className="sr-only" onChange={e => setFiles(Array.from(e.target.files ?? []))} />
       </div>
-      {files.length > 0 && <ul className="max-h-40 space-y-1 overflow-auto text-xs text-muted">{files.map((file, index) => <li key={index} className="break-all">{file.name} · {bytes(file.size)}</li>)}</ul>}
-      {up.isPending && <p role="status" className="text-sm">Processing {completed} of {files.length} files. Keep this window open.</p>}
+      {files.length > 0 && <ul className="max-h-40 divide-y divide-line overflow-auto rounded-lg border border-line text-xs">{files.map((file, index) => <li key={index} className="flex items-center justify-between gap-3 px-3 py-1.5"><span className="break-all text-ink">{file.name}</span><span className="shrink-0 num text-muted">{bytes(file.size)}</span></li>)}</ul>}
+      {up.isPending && <div role="status" className="text-sm"><p>Processing {completed} of {files.length} files. Keep this window open.</p>
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-brand-600 transition-[width]" style={{ width: `${files.length ? Math.round((completed / files.length) * 100) : 0}%` }} /></div></div>}
       <p className="text-xs text-muted">Files are processed one by one. Originals stay unchanged. Passwords belong to the selected account; uncertain extraction pauses for review.</p>
     </div>}
   </Modal>;

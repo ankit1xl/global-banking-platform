@@ -58,15 +58,16 @@ describe('Login page', () => {
 });
 
 describe('Navigation', () => {
-  it('shows all 13 sections to an owner', async () => {
+  it('shows every grouped section to an owner', async () => {
     signIn();
     mockFetch({ '/notifications/unread-count': { unread: 3 } });
     renderWithProviders(<Routes><Route element={<AppLayout />}><Route index element={<p>x</p>} /></Route></Routes>);
     const nav = screen.getAllByRole('navigation', { name: 'Main navigation' })[0];
-    for (const label of ['Dashboard', 'Bank Accounts', 'Banks & Connections', 'Automation Center', 'Statements', 'Transactions', 'Balances',
-      'Reconciliation', 'Analytics', 'Reports', 'Notifications', 'Audit Logs', 'Settings']) {
-      expect(within(nav).getByRole('link', { name: new RegExp(label) })).toBeInTheDocument();
+    for (const label of ['Dashboard', 'Accounts', 'Banks & Connections', 'Automation Overview', 'Bank Schedules', 'Balance Alerts', 'Statements', 'Transactions', 'Balances',
+      'Reconciliation', 'Expense Management', 'Budgets', 'Analytics', 'Reports', 'Notifications', 'Audit Logs', 'Users & Permissions', 'Settings']) {
+      expect(within(nav).getByRole('link', { name: new RegExp(`^${label}`) })).toBeInTheDocument();
     }
+    for (const group of ['Overview', 'Banking', 'Automation', 'Financial Management', 'Insights', 'Administration']) expect(within(nav).getByText(group)).toBeInTheDocument();
     expect(await within(nav).findByText('3')).toBeInTheDocument();
   });
 
